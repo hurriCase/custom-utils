@@ -20,7 +20,20 @@ namespace CustomUtils.Runtime.UI.SequentialShow
         [SerializeField] private TweenAnimationComponent _hideAnimation;
 
         public Observable<Unit> OnShown => _shown;
+
+
         private readonly Subject<Unit> _shown = new();
+
+        private void Awake()
+        {
+            var parent = transform.parent;
+            if (!parent)
+                return;
+
+            var owner = parent.GetComponentInParent<SequentialShowAnimation>(true);
+            if (owner)
+                owner.InvalidateItems();
+        }
 
         /// <summary>
         /// Puts the item into its visible pose at once.

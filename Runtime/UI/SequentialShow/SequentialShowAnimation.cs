@@ -26,10 +26,12 @@ namespace CustomUtils.Runtime.UI.SequentialShow
         [SerializeField] private float _itemsDelay;
         [SerializeField] private float _itemInterval;
         [SerializeField] private bool _reverseOnHide;
+        [SerializeField] private bool _isReplayedOnReturn;
         [SerializeField] private SequentialShowOrder _order;
         [SerializeField] private bool _isBottomToTop;
         [SerializeField] private ScrollRect _scrollRect;
         [SerializeField] private SequentialShowScroll _scroll;
+
 
         private readonly SequentialShowLayout _layout = new();
 
@@ -38,10 +40,21 @@ namespace CustomUtils.Runtime.UI.SequentialShow
         private float _timeScale = 1f;
         private bool _isShown;
 
+        private void Awake()
+        {
+            var parent = transform.parent;
+            if (!parent)
+                return;
+
+            var owner = parent.GetComponentInParent<SequentialShowAnimation>(true);
+            if (owner)
+                owner.InvalidateItems();
+        }
+
         public void Play(float delay)
         {
             var token = CancellationExtensions.GetFreshToken(ref _playCancellation);
-            PlayAsync(delay, token).Forget();
+            PlayAsync(delay, true, token).Forget();
         }
 
         public void ShowInstantly()
@@ -77,7 +90,7 @@ namespace CustomUtils.Runtime.UI.SequentialShow
 
             if (isInstant)
             {
-                ResetItems();
+                _isShown = false;
                 return;
             }
 
@@ -105,9 +118,20 @@ namespace CustomUtils.Runtime.UI.SequentialShow
                 item.SpeedUp(timeScale);
         }
 
+        internal void InvalidateItems()
+        {
+            _layout.InvalidateCandidates();
+        }
+
+        internal void PlayAfterParentReset()
+        {
+            var token = CancellationExtensions.GetFreshToken(ref _playCancellation);
+            PlayAsync(0f, false, token).Forget();
+        }
+
         internal void Return()
         {
-            if (!_isShown)
+            if (!_isShown || _isReplayedOnReturn)
             {
                 Play(0f);
                 return;
@@ -126,6 +150,7 @@ namespace CustomUtils.Runtime.UI.SequentialShow
         internal void ResetItems()
         {
             _isShown = false;
+
             _layout.Collect(this, _order, _isBottomToTop, _scrollRect, Vector2.zero);
 
             if (_contentAnimation)
@@ -135,17 +160,24 @@ namespace CustomUtils.Runtime.UI.SequentialShow
                 item.Reset();
         }
 
-        private async UniTask PlayAsync(float delay, CancellationToken token)
+        private async UniTask PlayAsync(float delay, bool isResetNeeded, CancellationToken token)
         {
             if (_scroll)
                 _scroll.Stop();
 
+            var hasNewItems = _layout.HasNewCandidates;
             AlignScrollToStart();
-            ResetItems();
+
+            if (isResetNeeded)
+                ResetItems();
+
             SpeedUp(1f);
             using var skippableScope = SkippableAnimations.Begin(this);
 
             await WaitAsync(delay, token);
+
+            if (hasNewItems)
+                LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)transform);
 
             // Layout and scroll destination can still change during the delay, so which items are visible is decided
             // when the cascade starts.

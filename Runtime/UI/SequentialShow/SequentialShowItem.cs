@@ -49,7 +49,7 @@ namespace CustomUtils.Runtime.UI.SequentialShow
         {
             if (_nestedAnimation)
             {
-                _nestedAnimation.Play(0f);
+                _nestedAnimation.PlayAfterParentReset();
                 _nestedAnimation.SpeedUp(timeScale);
                 return;
             }

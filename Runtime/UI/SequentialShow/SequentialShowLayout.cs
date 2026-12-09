@@ -8,10 +8,11 @@ namespace CustomUtils.Runtime.UI.SequentialShow
     internal sealed class SequentialShowLayout
     {
         internal IReadOnlyList<SequentialShowItem> Items => _items;
+        internal bool HasNewCandidates => !_areCandidatesCollected;
 
-        private readonly List<TweenSequentialShowItem> _foundItems = new();
-        private readonly List<SequentialShowAnimation> _foundNestedAnimations = new();
+        private readonly List<SequentialShowCandidate> _candidates = new();
         private readonly List<SequentialShowItem> _items = new();
+        private bool _areCandidatesCollected;
 
         internal void Collect(
             SequentialShowAnimation owner,
@@ -20,15 +21,22 @@ namespace CustomUtils.Runtime.UI.SequentialShow
             ScrollRect scrollRect,
             Vector2 scrollOffset)
         {
+            if (!_areCandidatesCollected)
+                CollectCandidates(owner);
+
             _items.Clear();
 
-            owner.GetComponentsInChildren(_foundItems);
-            foreach (var foundItem in _foundItems)
-                TryAddItem(owner, foundItem.transform, foundItem, null, scrollRect, scrollOffset);
+            foreach (var candidate in _candidates)
+            {
+                var candidateTransform = candidate.Transform;
+                if (!candidateTransform || !candidateTransform.gameObject.activeInHierarchy)
+                    continue;
 
-            owner.GetComponentsInChildren(_foundNestedAnimations);
-            foreach (var nestedAnimation in _foundNestedAnimations)
-                TryAddItem(owner, nestedAnimation.transform, null, nestedAnimation, scrollRect, scrollOffset);
+                var position = candidateTransform.GetLocalPositionIn(owner.transform);
+                var isInViewport = IsInViewport(candidate, scrollRect, scrollOffset);
+                var item = candidate.ToItem(position, isInViewport);
+                _items.Add(item);
+            }
 
             _items.Sort();
 
@@ -36,6 +44,12 @@ namespace CustomUtils.Runtime.UI.SequentialShow
                 _items.Reverse();
 
             AssignSteps(order);
+        }
+
+        internal void InvalidateCandidates()
+        {
+            _areCandidatesCollected = false;
+            _candidates.Clear();
         }
 
         // ScrollRect.normalizedPosition goes through world matrices, which collapse while an ancestor is scaled to
@@ -64,42 +78,57 @@ namespace CustomUtils.Runtime.UI.SequentialShow
             content.anchoredPosition += offset;
         }
 
-        private void TryAddItem(
+        // Items are found once, inactive ones included, and every play takes the active ones. An item created later
+        // makes its cascade find them again.
+        private void CollectCandidates(SequentialShowAnimation owner)
+        {
+            _areCandidatesCollected = true;
+
+            var foundItems = owner.GetComponentsInChildren<TweenSequentialShowItem>(true);
+            foreach (var foundItem in foundItems)
+                TryAddCandidate(owner, foundItem.transform, foundItem, null);
+
+            var foundNestedAnimations = owner.GetComponentsInChildren<SequentialShowAnimation>(true);
+            foreach (var nestedAnimation in foundNestedAnimations)
+                TryAddCandidate(owner, nestedAnimation.transform, null, nestedAnimation);
+        }
+
+        private void TryAddCandidate(
             SequentialShowAnimation owner,
             Transform itemTransform,
             TweenSequentialShowItem item,
-            SequentialShowAnimation nestedAnimation,
-            ScrollRect ownerScrollRect,
-            Vector2 scrollOffset)
+            SequentialShowAnimation nestedAnimation)
         {
             if (!IsOwnItem(owner, itemTransform))
                 return;
 
-            var position = itemTransform.GetLocalPositionIn(owner.transform);
-            var isInViewport = IsInViewport(itemTransform, ownerScrollRect, scrollOffset);
-            var sequentialShowItem = new SequentialShowItem(item, nestedAnimation, position, isInViewport, 0);
-            _items.Add(sequentialShowItem);
+            var scrollRect = itemTransform.GetComponentInParent<ScrollRect>(true);
+            var candidate = new SequentialShowCandidate(itemTransform, item, nestedAnimation, scrollRect);
+            _candidates.Add(candidate);
         }
 
         private bool IsOwnItem(SequentialShowAnimation owner, Transform itemTransform)
         {
             var parent = itemTransform.parent;
-            var parentOwner = parent.GetComponentInParent<SequentialShowAnimation>();
-            var parentItem = parent.GetComponentInParent<TweenSequentialShowItem>();
+            var parentOwner = parent.GetComponentInParent<SequentialShowAnimation>(true);
+            var parentItem = parent.GetComponentInParent<TweenSequentialShowItem>(true);
             var isInsideItem = parentItem && parentItem.transform.IsChildOf(owner.transform);
             return parentOwner == owner && !isInsideItem;
         }
 
         // The cascade's own scroll moves the content by scrollOffset, so an item counts as visible when the viewport
         // shows it at any point of that scroll.
-        private bool IsInViewport(Transform itemTransform, ScrollRect ownerScrollRect, Vector2 scrollOffset)
+        private bool IsInViewport(
+            SequentialShowCandidate candidate,
+            ScrollRect ownerScrollRect,
+            Vector2 scrollOffset)
         {
-            var scrollRect = itemTransform.GetComponentInParent<ScrollRect>();
-            if (!scrollRect || itemTransform is not RectTransform itemRectTransform)
+            var scrollRect = candidate.ScrollRect;
+            if (!scrollRect || candidate.Transform is not RectTransform itemRectTransform)
                 return true;
 
             var viewport = scrollRect.GetViewport();
-            if (!itemTransform.IsChildOf(viewport))
+            if (!itemRectTransform.IsChildOf(viewport))
                 return true;
 
             var visibleArea = GetVisibleArea(viewport);
@@ -109,7 +138,7 @@ namespace CustomUtils.Runtime.UI.SequentialShow
             var sweptMin = Vector2.Min(visibleArea.min, scrolledVisibleMin);
             var sweptMax = Vector2.Max(visibleArea.max, scrolledVisibleMax);
             var sweptArea = Rect.MinMaxRect(sweptMin.x, sweptMin.y, sweptMax.x, sweptMax.y);
-            var position = itemTransform.GetLocalPositionIn(viewport);
+            var position = itemRectTransform.GetLocalPositionIn(viewport);
             var itemRect = itemRectTransform.rect;
             var itemMin = position + itemRect.position;
             var itemArea = new Rect(itemMin, itemRect.size);
