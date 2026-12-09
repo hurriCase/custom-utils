@@ -62,8 +62,8 @@ struct Varyings
     float4 uvAndPosition : TEXCOORD1;
     float4 edges : TEXCOORD2;
     float4 radii : TEXCOORD3;
-    // Ring width (x), outline width (y), outline fraction outside the edge (z).
-    float3 effectParams : TEXCOORD4;
+    // Ring width (x), outline width (y), outline fraction outside the edge (z), tint alpha without the fill style (w).
+    float4 effectParams : TEXCOORD4;
     // Fill (x), outline (y) and shadow (z) style rows.
     float3 styleRows : TEXCOORD5;
     // Shadow offset in canvas space (xy) and the rect's aspect ratio (z).
@@ -82,6 +82,16 @@ float3 UnpackStyleRows(float packedRows)
     return float3(fillDigit, outlineDigit, shadowDigit) - 1.0f;
 }
 
+float4 LoadStyleTexel(int row, int texel)
+{
+    return LOAD_TEXTURE2D(_ThemeStyleData, int2(texel, row));
+}
+
+float4 LoadStyleColor(int row)
+{
+    return row == NO_STYLE_ROW ? 1.0f : LoadStyleTexel(row, STYLE_TEXEL_COLOR);
+}
+
 Varyings Vertex(Attributes input)
 {
     Varyings output;
@@ -95,7 +105,6 @@ Varyings Vertex(Attributes input)
     output.uvAndPosition.zw = input.uv0.zw;
     output.edges = input.uv1;
     output.radii = input.uv2;
-    output.effectParams = input.uv3.xyz;
     output.styleRows = UnpackStyleRows(input.uv3.w);
     // A mirrored element may flip the tangent's sign, which the aspect ratio must not follow.
     output.shadowOffsetAndAspect = float3(input.tangent.xy, abs(input.tangent.w));
@@ -105,13 +114,11 @@ Varyings Vertex(Attributes input)
         input.color.rgb = SRGBToLinear(input.color.rgb);
     #endif
 
-    output.color = input.color * _Color;
+    float4 tint = input.color * _Color;
+    int fillRow = (int)round(output.styleRows.x);
+    output.color = tint * LoadStyleColor(fillRow);
+    output.effectParams = float4(input.uv3.xyz, tint.a);
     return output;
-}
-
-float4 LoadStyleTexel(int row, int texel)
-{
-    return LOAD_TEXTURE2D(_ThemeStyleData, int2(texel, row));
 }
 
 half4 ApplyStyle(half4 color, int row, float2 position, float aspectRatio)
@@ -121,7 +128,6 @@ half4 ApplyStyle(half4 color, int row, float2 position, float aspectRatio)
 
     float4 gradient = LoadStyleTexel(row, STYLE_TEXEL_GRADIENT);
     float4 halftone = LoadStyleTexel(row, STYLE_TEXEL_HALFTONE);
-    color *= (half4)LoadStyleTexel(row, STYLE_TEXEL_COLOR);
 
     if (gradient.x >= 0.0f)
         color *= SampleThemeGradient(float4(position, gradient.x, gradient.y), float4(gradient.zw, 0.0f, 0.0f));
@@ -134,21 +140,20 @@ half4 ApplyStyle(half4 color, int row, float2 position, float aspectRatio)
         (int)round(halftone.z), halftone.w);
 }
 
-// Antialiased coverage of a depth that is positive inside, one pixel wide at any scale.
-float Coverage(float depth)
+// Antialiased coverage of a depth that is positive inside, fading over the depth change of one screen pixel.
+float Coverage(float depth, float pixelWidth)
 {
-    float width = max(fwidth(depth), MIN_COVERAGE_WIDTH);
-    return saturate(depth / width + 0.5f);
+    return saturate(depth / pixelWidth + 0.5f);
 }
 
-float BandCoverage(float depth, float start, float width)
+float BandCoverage(float depth, float start, float width, float pixelWidth)
 {
-    return Coverage(depth - start) * Coverage(start + width - depth);
+    return Coverage(depth - start, pixelWidth) * Coverage(start + width - depth, pixelWidth);
 }
 
-float ShapeCoverage(float depth, float ringWidth)
+float ShapeCoverage(float depth, float ringWidth, float pixelWidth)
 {
-    return ringWidth > 0.0f ? BandCoverage(depth, 0.0f, ringWidth) : Coverage(depth);
+    return ringWidth > 0.0f ? BandCoverage(depth, 0.0f, ringWidth, pixelWidth) : Coverage(depth, pixelWidth);
 }
 
 // How far each edge distance shifts when the shape moves by the shadow offset. The offset arrives transformed
@@ -193,16 +198,31 @@ float4 Fragment(Varyings input) : SV_Target
     float outset = hasOutline ? outlineWidth * outlineOutside : 0.0f;
     float inset = hasOutline ? outlineWidth - outset : 0.0f;
 
-    // Coverages first: they use screen derivatives, which must not sit inside branches.
-    float depth = -SdfRoundedQuad(input.edges, input.radii);
-    // The outer edge (shape plus an outside outline) is antialiased once and the outline replaces the fill inside it,
-    // so the fill never bleeds through the outline's antialiased border.
-    float edgeCoverage = ShapeCoverage(depth + outset, ringWidth);
-    float outlineMask = hasOutline ? Coverage(inset - depth) : 0.0f;
-    float fillMask = outset > 0.0f ? Coverage(depth) : 1.0f;
+    bool hasShadow = shadowRow != NO_STYLE_ROW;
+    bool hasRoundedCorners = any(input.radii > 0.0f);
+    bool isRing = ringWidth > 0.0f;
+
+    // Without corners, ring, outline or shadow the quad is exactly the shape, so the whole quad is covered.
+    float edgeCoverage = 1.0f;
+    float outlineMask = 0.0f;
+    float fillMask = 1.0f;
+    float pixelWidth = MIN_COVERAGE_WIDTH;
+
+    // Uniform per element like the shadow branch below, so the screen derivatives inside it stay defined.
+    UNITY_BRANCH
+    if (hasRoundedCorners || isRing || hasOutline || hasShadow)
+    {
+        float depth = -SdfRoundedQuad(input.edges, input.radii);
+        pixelWidth = max(fwidth(depth), MIN_COVERAGE_WIDTH);
+        // The outer edge (shape plus an outside outline) is antialiased once and the outline replaces the fill
+        // inside it, so the fill never bleeds through the outline's antialiased border.
+        edgeCoverage = ShapeCoverage(depth + outset, ringWidth, pixelWidth);
+        outlineMask = hasOutline ? Coverage(inset - depth, pixelWidth) : 0.0f;
+        fillMask = outset > 0.0f ? Coverage(depth, pixelWidth) : 1.0f;
+    }
 
     // The tint alpha carries canvas group fading, so it fades the shadow and the outline too.
-    half tintAlpha = input.color.a;
+    half tintAlpha = input.effectParams.w;
 
     half4 sprite = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uvAndPosition.xy);
     half4 fill = (sprite + _TextureSampleAdd) * input.color;
@@ -213,7 +233,7 @@ float4 Fragment(Varyings input) : SV_Target
 
     if (hasOutline)
     {
-        half4 outline = ApplyStyle(half4(1.0h, 1.0h, 1.0h, 1.0h), outlineRow, position, aspectRatio);
+        half4 outline = ApplyStyle((half4)LoadStyleColor(outlineRow), outlineRow, position, aspectRatio);
         outline.a *= outlineMask * tintAlpha;
         result = BlendOver(outline, result);
     }
@@ -224,16 +244,24 @@ float4 Fragment(Varyings input) : SV_Target
     // every vertex of an element and a pixel quad never spans two triangles, so the branch is uniform per quad
     // and the derivatives inside it stay defined.
     UNITY_BRANCH
-    if (shadowRow != NO_STYLE_ROW)
+    if (hasShadow)
     {
         float2 shadowOffset = input.shadowOffsetAndAspect.xy;
         float4 shadowShift = CalculateShadowShift(input.worldPosition.xy, input.edges, shadowOffset);
-        float shadowDepth = -SdfRoundedQuad(input.edges - shadowShift, input.radii);
-        float shadowCoverage = ShapeCoverage(shadowDepth + outset, ringWidth);
 
-        half4 shadow = (half4)LoadStyleTexel(shadowRow, STYLE_TEXEL_COLOR);
-        shadow.a *= shadowCoverage * tintAlpha;
-        result = BlendOver(result, shadow);
+        // The shape hides its own shadow where it's opaque, so only the pixels it doesn't fully cover pay for it.
+        // This branch differs between pixels, so it takes no derivatives: the shadow is the shape moved, so its depth
+        // changes across the screen at the shape's rate and the shape's pixel width antialiases it.
+        UNITY_BRANCH
+        if (result.a < 1.0h)
+        {
+            float shadowDepth = -SdfRoundedQuad(input.edges - shadowShift, input.radii);
+            float shadowCoverage = ShapeCoverage(shadowDepth + outset, ringWidth, pixelWidth);
+
+            half4 shadow = (half4)LoadStyleTexel(shadowRow, STYLE_TEXEL_COLOR);
+            shadow.a *= shadowCoverage * tintAlpha;
+            result = BlendOver(result, shadow);
+        }
     }
 
     #ifdef UNITY_UI_CLIP_RECT
