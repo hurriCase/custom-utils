@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 using CustomUtils.Runtime.Attributes;
@@ -25,73 +24,51 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
     [EditorBrowsable(EditorBrowsableState.Never)]
     public abstract class WindowBase : MonoBehaviour
     {
-        /// <summary>
-        /// Opening this window closes every window of its controller and puts it at the bottom of the stack.
-        /// </summary>
-        [field: SerializeField] public bool ClearsStack { get; private set; }
-
+        [field: SerializeField] internal bool ClearsStack { get; private set; }
         [field: SerializeField] internal bool InitialWindow { get; private set; }
 
         [SerializeField, Self] protected CanvasGroup canvasGroup;
         [SerializeField, Self] private Canvas _canvas;
-
         [SerializeField, Self] private VisibilityHandler _visibilityHandler;
-
-        internal WindowMode Mode => _visibilityHandler.Mode;
-
-        internal IReadOnlyList<SharedElement> SharedElements => _visibilityHandler.SharedElements;
-
-        protected IReadOnlyList<Button> CloseButtons => _visibilityHandler.CloseButtons;
-
-        protected Observable<Unit> OnCloseClicked { get; private set; }
 
         /// <summary>
         /// True while this window is the top window of its controller and nothing covers it.
         /// </summary>
-        public ReadOnlyReactiveProperty<bool> IsFocused => _isFocused;
-        private readonly ReactiveProperty<bool> _isFocused = new();
-
-        /// <summary>
-        /// Fires when a closed window starts to show, before its show animation; not when it returns from under a
-        /// covering window.
-        /// </summary>
-        public Observable<Unit> OnOpening => _opening;
-        private readonly Subject<Unit> _opening = new();
+        public ReadOnlyReactiveProperty<bool> IsFocused => Lifecycle.IsFocused;
 
         /// <summary>
         /// Fires when the show finishes.
         /// </summary>
-        public Observable<Unit> OnShown => _shown;
-        private readonly Subject<Unit> _shown = new();
+        public Observable<Unit> OnShown => Lifecycle.OnShown;
 
         /// <summary>
         /// Fires with this window once it has closed and left the screen.
         /// </summary>
-        public Observable<WindowBase> OnHidden => _hidden;
-        private readonly Subject<WindowBase> _hidden = new();
-
-        internal Observable<WindowBase> OnHiding => _hiding;
-        private readonly Subject<WindowBase> _hiding = new();
+        public Observable<WindowBase> OnHidden => Lifecycle.OnHidden;
 
         /// <summary>
         /// True from the moment the window starts to show until it starts to hide.
         /// </summary>
-        public bool IsVisible => State is WindowState.Opening or WindowState.Open or WindowState.Returning;
+        public bool IsVisible => Lifecycle.IsVisible;
 
-        internal WindowState State { get; private set; }
+        // Child components subscribe to the window's events in their Awake, before the loader initializes the window
+        internal WindowLifecycle Lifecycle
+            => _lifecycle ??= new WindowLifecycle(this, _visibilityHandler, _canvas, canvasGroup);
 
-        internal bool IsCovering => Mode != WindowMode.Overlay;
+        protected Observable<Unit> OnCloseClicked { get; private set; }
 
-        internal bool IsSlideOver => Mode == WindowMode.SlideOver;
+        private WindowLifecycle _lifecycle;
 
-        /// <summary>
-        /// Called once after the window is created, before <see cref="Initialize"/>. Subscribes the close buttons.
-        /// </summary>
-        public virtual void BaseInitialize()
+        internal void BaseInitialize()
         {
-            OnCloseClicked =
-                CloseButtons.Select(static closeButton => closeButton.OnClickAsObservable()).ToArray().Merge();
-            OnCloseClicked.SubscribeAwaitExclusive(this, static async (self, token) => await self.HandleCloseClickAsync(token));
+            canvasGroup.SetVisible(true);
+
+            OnCloseClicked = _visibilityHandler.CloseButtons
+                .Select(static closeButton => closeButton.OnClickAsObservable())
+                .ToArray()
+                .Merge();
+            OnCloseClicked.SubscribeAwaitExclusive(this,
+                static async (self, token) => await self.HandleCloseClickAsync(token));
         }
 
         /// <summary>
@@ -105,25 +82,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
         /// </summary>
         public virtual async UniTask ShowAsync(CancellationToken token)
         {
-            if (IsVisible)
-                return;
-
-            var isReturning = State is WindowState.Covering or WindowState.Covered;
-            var showingState = isReturning ? WindowState.Returning : WindowState.Opening;
-            State = showingState;
-            SetVisible(true);
-
-            if (!isReturning)
-                _opening.OnNext(Unit.Default);
-
-            var showTask = isReturning ? _visibilityHandler.ReturnAsync(token) : _visibilityHandler.ShowAsync(token);
-            await showTask;
-
-            if (State != showingState)
-                return;
-
-            State = WindowState.Open;
-            _shown.OnNext(Unit.Default);
+            await Lifecycle.ShowAsync(token);
         }
 
         /// <summary>
@@ -132,14 +91,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
         /// </summary>
         public virtual async UniTask HideAsync(CancellationToken token)
         {
-            if (State == WindowState.Closed)
-                return;
-
-            if (State != WindowState.Closing)
-                _hiding.OnNext(this);
-
-            var closedOrReopened = OnHidden.AsUnitObservable().Merge(_opening);
-            await closedOrReopened.FirstAsync(token);
+            await Lifecycle.HideAsync(token);
         }
 
         /// <summary>
@@ -147,24 +99,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
         /// </summary>
         public async UniTask WaitUntilClosedAsync(CancellationToken token)
         {
-            if (State == WindowState.Closed)
-                return;
-
-            await OnHidden.FirstAsync(token);
-        }
-
-        /// <summary>
-        /// Shows the window when <paramref name="isVisible"/> is true, otherwise closes it.
-        /// </summary>
-        public async UniTask ToggleVisibility(bool isVisible, CancellationToken token)
-        {
-            if (isVisible)
-            {
-                await ShowAsync(token);
-                return;
-            }
-
-            await HideAsync(token);
+            await Lifecycle.WaitUntilClosedAsync(token);
         }
 
         /// <summary>
@@ -173,17 +108,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
         /// </summary>
         public virtual void HideImmediately(bool isSilent = false)
         {
-            State = WindowState.Closed;
-
-            _visibilityHandler.HideImmediately();
-
-            SetVisible(false);
-
-            if (isSilent)
-                return;
-
-            _hidden.OnNext(this);
-            _hiding.OnNext(this);
+            Lifecycle.HideImmediately(isSilent);
         }
 
         /// <summary>
@@ -192,89 +117,11 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
         /// </summary>
         public virtual async UniTask PlayHideAnimationAsync(CancellationToken token)
         {
-            await _visibilityHandler.HideAsync(token);
-        }
+            var hideTask = Lifecycle.State == WindowState.Covering
+                ? _visibilityHandler.CoverAsync(token)
+                : _visibilityHandler.HideAsync(token);
 
-        /// <summary>
-        /// Plays the hide, when the controller hides every window at once.
-        /// Override it to add effects.
-        /// </summary>
-        public virtual async UniTask PlayBlendOutAnimationAsync(CancellationToken token)
-        {
-            await _visibilityHandler.BlendOutAsync(token);
-        }
-
-        internal async UniTask StartHideAsync(bool isClosing, bool isInstant, CancellationToken token)
-        {
-            if (State == WindowState.Closed)
-                return;
-
-            var isOnScreen = IsVisible;
-            State = isClosing ? WindowState.Closing : WindowState.Covering;
-
-            if (isOnScreen && !isInstant)
-                await PlayHideAnimationAsync(token);
-        }
-
-        internal async UniTask BlendOutAsync(CancellationToken token)
-        {
-            if (!IsVisible)
-                return;
-
-            State = WindowState.Covering;
-            await PlayBlendOutAnimationAsync(token);
-        }
-
-        internal void CompleteHide()
-        {
-            if (State == WindowState.Closed)
-            {
-                HideCanvas();
-                return;
-            }
-
-            var isClosing = State == WindowState.Closing;
-            if (!isClosing && State != WindowState.Covering)
-                return;
-
-            State = isClosing ? WindowState.Closed : WindowState.Covered;
-            HideCanvas();
-
-            if (!isClosing)
-                return;
-
-            _visibilityHandler.HideImmediately();
-
-            _hidden.OnNext(this);
-        }
-
-        internal void Reveal()
-        {
-            State = WindowState.Open;
-            SetVisible(true);
-
-            _visibilityHandler.Reveal();
-        }
-
-        internal void HoldSharedElements(IEnumerable<string> keys)
-        {
-            _visibilityHandler.HoldSharedElements(keys);
-        }
-
-        internal void SetFocused(bool isFocused)
-        {
-            _isFocused.Value = isFocused;
-        }
-
-        internal void ShowBackground()
-        {
-            SetVisible(true);
-            _visibilityHandler.ShowBackground();
-        }
-
-        internal void FadeOutBackground()
-        {
-            _visibilityHandler.FadeOutBackground();
+            await hideTask;
         }
 
         protected virtual async UniTask HandleCloseClickAsync(CancellationToken token)
@@ -282,32 +129,32 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             await HideAsync(token);
         }
 
+        /// <summary>
+        /// Makes the next opening of the window play its intro animation instead of its show pose.
+        /// </summary>
+        protected void PlayIntroOnNextShow()
+        {
+            _visibilityHandler.PlayIntroOnNextShow();
+        }
+
+        /// <summary>
+        /// Makes the next show draw the window invisibly for a frame before its animation starts. Call it after
+        /// building content while the window is hidden; the first show always does it.
+        /// </summary>
+        protected void WarmUpOnNextShow()
+        {
+            Lifecycle.WarmUpOnNextShow();
+        }
+
         protected void SetClosable(bool isClosable)
         {
-            foreach (var closeButton in CloseButtons)
+            foreach (var closeButton in _visibilityHandler.CloseButtons)
                 closeButton.interactable = isClosable;
-        }
-
-        private void HideCanvas()
-        {
-            SetVisible(false);
-
-            _visibilityHandler.HideBackground();
-        }
-
-        protected void SetVisible(bool isVisible)
-        {
-            _canvas.enabled = isVisible;
-            canvasGroup.SetVisible(isVisible);
         }
 
         protected virtual void OnDestroy()
         {
-            _isFocused.Dispose();
-            _opening.Dispose();
-            _shown.Dispose();
-            _hidden.Dispose();
-            _hiding.Dispose();
+            _lifecycle?.Dispose();
         }
     }
 }

@@ -56,7 +56,7 @@ namespace CustomUtils.Runtime.UI.Windows
                 if (!window.IsVisible)
                     continue;
 
-                var hideTask = window.BlendOutAsync(token);
+                var hideTask = window.Lifecycle.BlendOutAsync(token);
                 hideTasks.Add(hideTask);
             }
 
@@ -70,8 +70,9 @@ namespace CustomUtils.Runtime.UI.Windows
         {
             ClearFocus();
 
-            var isBelowInstant = sourceWindow.IsSlideOver;
-            var isUncoveredInFront = closingWindows.Count > 0 && sourceWindow.Mode == WindowMode.Blend;
+            var sourceVisibility = sourceWindow.Lifecycle.VisibilityHandler;
+            var isBelowInstant = sourceVisibility.IsSlideOver;
+            var isUncoveredInFront = closingWindows.Count > 0 && sourceVisibility.Mode == WindowMode.Blend;
             var frontTasks = new List<UniTask>();
             var showingWindows = new List<WindowBase>();
             var coveredWindows = new List<WindowBase>();
@@ -98,13 +99,13 @@ namespace CustomUtils.Runtime.UI.Windows
 
                 if (i == 0 && _stack.IsBottomShowHeld)
                 {
-                    window.ShowBackground();
+                    window.Lifecycle.ShowBackground();
                     continue;
                 }
 
                 if (isBelowInstant && window != sourceWindow)
                 {
-                    window.Reveal();
+                    window.Lifecycle.Reveal();
                     continue;
                 }
 
@@ -153,7 +154,7 @@ namespace CustomUtils.Runtime.UI.Windows
         internal void ClearFocus()
         {
             if (_focusedWindow)
-                _focusedWindow.SetFocused(false);
+                _focusedWindow.Lifecycle.SetFocused(false);
 
             _focusedWindow = null;
         }
@@ -170,8 +171,9 @@ namespace CustomUtils.Runtime.UI.Windows
 
             if (coveringWindow && !uncoveringWindow)
             {
+                HoldExternalSharedElements(coveringWindow);
                 var coverToken = CancellationExtensions.GetFreshToken(ref _externalCoverCancellation);
-                var coverTask = PlayAsync(coveringWindow, Array.Empty<WindowBase>(), coverToken);
+                var coverTask = CoverExternallyAsync(coveringWindow, coverToken);
                 coverTask.SuppressCancellationThrow().Forget();
                 return;
             }
@@ -181,12 +183,15 @@ namespace CustomUtils.Runtime.UI.Windows
 
             CancellationExtensions.DisposeToken(ref _externalCoverCancellation);
 
-            if (!uncoveringWindow.IsSlideOver)
+            var uncoveringLifecycle = uncoveringWindow.Lifecycle;
+            var bottomWindow = _stack.BottomWindow;
+            if (!uncoveringLifecycle.VisibilityHandler.IsSlideOver && bottomWindow)
             {
-                ShowUncoveredBackgrounds();
-                uncoveringWindow.FadeOutBackground();
+                var bottomLifecycle = bottomWindow.Lifecycle;
+                uncoveringLifecycle.Canvas.DrawBehind(bottomLifecycle.Canvas);
             }
 
+            HoldExternalSharedElements(uncoveringWindow);
             PlayAsync(uncoveringWindow, Array.Empty<WindowBase>(), _lifetimeToken).Forget();
         }
 
@@ -197,13 +202,14 @@ namespace CustomUtils.Runtime.UI.Windows
             UniTask frontShown,
             CancellationToken token)
         {
-            await window.StartHideAsync(isClosing, isInstant, token);
+            var lifecycle = window.Lifecycle;
+            await lifecycle.StartHideAsync(isClosing, isInstant, token);
             await frontShown;
 
             if (token.IsCancellationRequested)
                 return;
 
-            window.CompleteHide();
+            lifecycle.CompleteHide();
         }
 
         private void HoldSharedElements(
@@ -226,10 +232,52 @@ namespace CustomUtils.Runtime.UI.Windows
                 return;
 
             foreach (var window in showingWindows)
-                window.HoldSharedElements(sharedKeys);
+                window.Lifecycle.VisibilityHandler.HoldSharedElements(sharedKeys);
 
             foreach (var window in hidingWindows)
-                window.HoldSharedElements(sharedKeys);
+                window.Lifecycle.VisibilityHandler.HoldSharedElements(sharedKeys);
+        }
+
+        private async UniTask CoverExternallyAsync(WindowBase coveringWindow, CancellationToken token)
+        {
+            var coveringLifecycle = coveringWindow.Lifecycle;
+            var topWindow = _stack.TopWindow.CurrentValue;
+            var isRevealedBySlide = topWindow && topWindow.IsVisible
+                                              && topWindow.Lifecycle.VisibilityHandler.IsSlideOver
+                                              && !coveringLifecycle.VisibilityHandler.IsSlideOver;
+            if (isRevealedBySlide)
+            {
+                var topLifecycle = topWindow.Lifecycle;
+                coveringLifecycle.ShowBackground();
+                coveringLifecycle.Canvas.DrawBehind(topLifecycle.Canvas);
+            }
+
+            await PlayAsync(coveringWindow, Array.Empty<WindowBase>(), token);
+            coveringLifecycle.Canvas.RestoreOwnSorting();
+        }
+
+        private void HoldExternalSharedElements(WindowBase externalWindow)
+        {
+            var exposedWindows = new List<WindowBase>();
+            var windows = _stack.Windows;
+            for (var i = 0; i < windows.Count; i++)
+            {
+                if (!_stack.HasCoveringAbove(i))
+                    exposedWindows.Add(windows[i]);
+            }
+
+            var externalWindows = new List<WindowBase> { externalWindow };
+            var sharedKeys = CollectSharedElementKeys(externalWindows);
+            var exposedKeys = CollectSharedElementKeys(exposedWindows);
+            sharedKeys.IntersectWith(exposedKeys);
+
+            if (sharedKeys.Count == 0)
+                return;
+
+            externalWindow.Lifecycle.VisibilityHandler.HoldSharedElements(sharedKeys);
+
+            foreach (var window in exposedWindows)
+                window.Lifecycle.VisibilityHandler.HoldSharedElements(sharedKeys);
         }
 
         private HashSet<string> CollectSharedElementKeys(List<WindowBase> windows)
@@ -237,7 +285,7 @@ namespace CustomUtils.Runtime.UI.Windows
             var keys = new HashSet<string>();
             foreach (var window in windows)
             {
-                foreach (var element in window.SharedElements)
+                foreach (var element in window.Lifecycle.VisibilityHandler.SharedElements)
                 {
                     if (element.gameObject.activeInHierarchy)
                         keys.Add(element.Key);
@@ -247,22 +295,14 @@ namespace CustomUtils.Runtime.UI.Windows
             return keys;
         }
 
-        private void ShowUncoveredBackgrounds()
-        {
-            var windows = _stack.Windows;
-            for (var i = 0; i < windows.Count; i++)
-            {
-                var window = windows[i];
-                if (!IsCovered(i) && !window.IsVisible)
-                    window.ShowBackground();
-            }
-        }
-
         private bool IsCovered(int index)
             => _externalCoveringWindow || _stack.HasCoveringAbove(index);
 
         private UniTask ShowOnOwnLifetimeAsync(WindowBase window, CancellationToken token)
-            => window.ShowAsync(window.destroyCancellationToken).AttachExternalCancellation(token);
+        {
+            var showTask = window.ShowAsync(window.destroyCancellationToken);
+            return showTask.AttachExternalCancellation(token);
+        }
 
         private void FocusTopWindow()
         {
@@ -274,7 +314,7 @@ namespace CustomUtils.Runtime.UI.Windows
             _focusedWindow = topWindow;
 
             if (topWindow)
-                topWindow.SetFocused(true);
+                topWindow.Lifecycle.SetFocused(true);
         }
     }
 }

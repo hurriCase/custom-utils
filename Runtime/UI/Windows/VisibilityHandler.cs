@@ -17,12 +17,13 @@ namespace CustomUtils.Runtime.UI.Windows
     /// is not fully shown.
     /// </summary>
     [PublicAPI]
-    public class VisibilityHandler : MonoBehaviour, ISkippableAnimation
+    public class VisibilityHandler : MonoBehaviour, ISkippableAnimation, ISlideAnimationSource
     {
         [field: SerializeField] internal WindowMode Mode { get; private set; }
         [field: SerializeField] internal List<Button> CloseButtons { get; private set; }
 
         [SerializeField] private TweenAnimation _animation;
+        [SerializeField] private TweenAnimationComponent _introAnimation;
         [SerializeField] private List<SharedElement> _sharedElements;
         [SerializeField] private TweenAnimationComponent _hideAnimation;
         [SerializeField] private TweenAnimationComponent _backgroundAnimation;
@@ -33,12 +34,26 @@ namespace CustomUtils.Runtime.UI.Windows
         [SerializeField] private SequentialShowAnimation _contentAnimation;
         [SerializeField] private float _contentAnimationDelay;
         [SerializeField] private float _blendHideDuration;
+        [SerializeField] private bool _isCoveredByPose;
 
         internal IReadOnlyList<SharedElement> SharedElements => _sharedElements;
 
+        internal bool IsCovering => Mode != WindowMode.Overlay;
+
+        internal bool IsSlideOver => Mode == WindowMode.SlideOver;
+
+        TweenAnimation ISlideAnimationSource.SlideAnimation => _animation;
+
         // Handlers on inactive objects are driven before their Awake runs, so the pose is created on first use.
         private WindowPose Pose =>
-            _pose ??= new WindowPose(_animation, _hideAnimation, _sharedElements, Mode, _blendHideDuration);
+            _pose ??= new WindowPose(
+                _animation,
+                _introAnimation,
+                _hideAnimation,
+                _sharedElements,
+                Mode,
+                _blendHideDuration,
+                _isCoveredByPose);
 
         private WindowPose _pose;
         private bool _isVisible;
@@ -49,7 +64,7 @@ namespace CustomUtils.Runtime.UI.Windows
         /// </summary>
         public virtual async UniTask ShowAsync(CancellationToken token, bool isInstant = false)
         {
-            await PlayVisibilityAsync(true, isInstant, token);
+            await PlayVisibilityAsync(true, isInstant, false, token);
         }
 
         /// <summary>
@@ -58,7 +73,7 @@ namespace CustomUtils.Runtime.UI.Windows
         /// </summary>
         public virtual async UniTask HideAsync(CancellationToken token, bool isInstant = false)
         {
-            await PlayVisibilityAsync(false, isInstant, token);
+            await PlayVisibilityAsync(false, isInstant, false, token);
         }
 
         /// <summary>
@@ -83,7 +98,7 @@ namespace CustomUtils.Runtime.UI.Windows
         /// </summary>
         public void HideImmediately()
         {
-            PlayAnimation(false, true);
+            PlayAnimation(false, true, false);
             UpdateInteractivity(false);
         }
 
@@ -100,9 +115,14 @@ namespace CustomUtils.Runtime.UI.Windows
             Pose.HoldSharedElements(keys);
         }
 
+        internal void PlayIntroOnNextShow()
+        {
+            Pose.QueueIntro();
+        }
+
         internal void Reveal()
         {
-            PlayAnimation(true, true);
+            PlayAnimation(true, true, false);
             UpdateInteractivity(true);
         }
 
@@ -111,9 +131,9 @@ namespace CustomUtils.Runtime.UI.Windows
             if (_isVisible)
                 return;
 
-            if (Pose.IsHideOneWay)
+            if (Pose.IsReturnReplayingShow)
             {
-                await PlayVisibilityAsync(true, false, token);
+                await PlayVisibilityAsync(true, false, false, token);
                 return;
             }
 
@@ -131,16 +151,24 @@ namespace CustomUtils.Runtime.UI.Windows
             await WaitUntilPlayedAsync(Pose.ReturningAnimation, true, token);
         }
 
+        internal async UniTask CoverAsync(CancellationToken token)
+        {
+            await PlayVisibilityAsync(false, false, true, token);
+        }
+
         internal async UniTask BlendOutAsync(CancellationToken token)
         {
             if (!_isVisible)
                 return;
 
-            await PlayVisibilityAsync(false, false, token);
+            await PlayVisibilityAsync(false, false, false, token);
         }
 
         internal void ShowBackground()
         {
+            if (_contentAnimation)
+                _contentAnimation.ResetItems();
+
             if (_backgroundAnimation)
                 _backgroundAnimation.animation.SetStateInstantly(true);
         }
@@ -151,17 +179,15 @@ namespace CustomUtils.Runtime.UI.Windows
                 _backgroundAnimation.animation.SetStateInstantly(false);
         }
 
-        internal void FadeOutBackground()
+        private async UniTask PlayVisibilityAsync(
+            bool isVisible,
+            bool isInstant,
+            bool isCovering,
+            CancellationToken token)
         {
-            if (_backgroundAnimation)
-                _backgroundAnimation.animation.PlayToState(false, 1f);
-        }
+            PlayAnimation(isVisible, isInstant, isCovering);
 
-        private async UniTask PlayVisibilityAsync(bool isVisible, bool isInstant, CancellationToken token)
-        {
-            PlayAnimation(isVisible, isInstant);
-
-            var playingAnimation = Pose.GetPlayingAnimation(isVisible);
+            var playingAnimation = Pose.GetPlayingAnimation(isVisible, isCovering);
             await WaitUntilPlayedAsync(playingAnimation, isVisible, token);
         }
 
@@ -187,7 +213,7 @@ namespace CustomUtils.Runtime.UI.Windows
             UpdateInteractivity(true);
         }
 
-        private void PlayAnimation(bool isVisible, bool isInstant)
+        private void PlayAnimation(bool isVisible, bool isInstant, bool isCovering)
         {
             if (!isVisible)
                 UpdateInteractivity(false);
@@ -212,7 +238,7 @@ namespace CustomUtils.Runtime.UI.Windows
             if (_backgroundAnimation && isVisible)
                 _backgroundAnimation.animation.PlayToState(true, 1f);
 
-            Pose.Play(isVisible);
+            Pose.Play(isVisible, isCovering);
             UpdateContentAnimation(isVisible, false);
 
             var sound = isVisible ? _showSound : _hideSound;

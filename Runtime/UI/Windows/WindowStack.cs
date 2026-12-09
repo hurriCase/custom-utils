@@ -79,7 +79,7 @@ namespace CustomUtils.Runtime.UI.Windows
         internal bool HasCoveringAbove(int index)
         {
             var aboveIndex = index + 1;
-            return _windows.FindIndex(aboveIndex, static window => window.IsCovering) >= 0;
+            return _windows.FindIndex(aboveIndex, static window => window.Lifecycle.VisibilityHandler.IsCovering) >= 0;
         }
 
         internal bool Remove(WindowBase window)
@@ -101,7 +101,7 @@ namespace CustomUtils.Runtime.UI.Windows
 
         private void UpdateState()
         {
-            _coveringWindow.Value = _windows.FindLast(static window => window.IsCovering);
+            _coveringWindow.Value = _windows.FindLast(static window => window.Lifecycle.VisibilityHandler.IsCovering);
             _topWindow.Value = _windows.Count > 0 ? _windows[^1] : null;
             _isOverlaid.Value = _windows.Count > 1;
         }
