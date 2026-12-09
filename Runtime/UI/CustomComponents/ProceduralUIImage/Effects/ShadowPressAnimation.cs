@@ -33,6 +33,7 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Effects
         private readonly List<Vector2> _restEffectDistances = new();
         private Vector2 _pressDirection;
         private float _pressProgress;
+        private bool _isPressed;
         private Tween _tween;
 
         private void Awake()
@@ -41,7 +42,6 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Effects
             foreach (RectTransform child in transform)
             {
                 _children.Add(child);
-                _restPositions.Add(child.anchoredPosition);
 
                 if (!findShadowImages)
                     continue;
@@ -68,13 +68,30 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Effects
 
         public void OnPointerDown(PointerEventData eventData)
         {
-            if (_selectable.IsInteractable())
-                AnimatePress(1f, _pressSettings);
+            if (!_selectable.IsInteractable())
+                return;
+
+            if (_pressProgress <= 0f)
+                CaptureRestPositions();
+
+            _isPressed = true;
+            AnimatePress(1f, _pressSettings);
         }
 
         public void OnPointerUp(PointerEventData eventData)
         {
+            if (!_isPressed)
+                return;
+
+            _isPressed = false;
             AnimatePress(0f, _releaseSettings);
+        }
+
+        private void CaptureRestPositions()
+        {
+            _restPositions.Clear();
+            foreach (var child in _children)
+                _restPositions.Add(child.anchoredPosition);
         }
 
         private void AnimatePress(float targetProgress, TweenSettings settings)
@@ -103,11 +120,15 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Effects
 
             for (var i = 0; i < _shadowEffects.Count; i++)
                 _shadowEffects[i].effectDistance = _restEffectDistances[i] - pressOffset;
+
+            if (progress <= 0f)
+                LayoutRebuilder.MarkLayoutForRebuild((RectTransform)transform);
         }
 
         private void OnDisable()
         {
             _tween.Stop();
+            _isPressed = false;
 
             if (_pressProgress > 0f)
                 ApplyPress(0f);
