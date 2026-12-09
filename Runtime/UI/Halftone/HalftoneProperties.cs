@@ -58,9 +58,8 @@ namespace CustomUtils.Runtime.UI.Halftone
                 PatternRotation = patternRotation
             };
 
-        internal void ApplyProperties(Material material, Vector2 elementSize)
+        internal void ApplyProperties(Material material, float aspectRatio)
         {
-            var aspectRatio = elementSize.y > 0f ? elementSize.x / elementSize.y : 1f;
             material.SetFloat(_aspectRatioId, aspectRatio);
             material.SetVector(_patternOffsetId, new Vector4(PatternOffset.x, PatternOffset.y, 0f, 0f));
             material.SetVector(_patternScaleId, new Vector4(PatternScale.x, PatternScale.y, 0f, 0f));

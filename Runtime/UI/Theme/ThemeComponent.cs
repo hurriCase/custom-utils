@@ -41,7 +41,6 @@ namespace CustomUtils.Runtime.UI.Theme
         private ThemeStyle AppliedStyle
             => _overrideColorData is { } colorData ? Style.WithColorData(colorData) : Style;
 
-        private readonly HalftoneMaterial _halftoneMaterial = new();
         private readonly ThemeVertexWriter _vertexWriter = new();
 
         private ColorData? _overrideColorData;
@@ -113,7 +112,7 @@ namespace CustomUtils.Runtime.UI.Theme
 
             var style = AppliedStyle;
             return style.UseHalftone
-                ? _halftoneMaterial.Get(colorMaterial, style.HalftoneProperties, _graphic.rectTransform.rect.size)
+                ? SharedHalftoneMaterials.Get(colorMaterial, style.HalftoneProperties, _graphic.rectTransform.rect.size)
                 : colorMaterial;
         }
 
@@ -203,11 +202,6 @@ namespace CustomUtils.Runtime.UI.Theme
                 proceduralImage.ClearFillStyle();
 
             _graphic.SetAllDirty();
-        }
-
-        private void OnDestroy()
-        {
-            _halftoneMaterial.Release();
         }
     }
 }
