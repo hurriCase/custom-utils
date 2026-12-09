@@ -19,6 +19,11 @@ namespace CustomUtils.Runtime.UI.Windows
         /// </summary>
         [field: SerializeField] public AssetReferenceT<GameObject> Prefab { get; private set; }
 
+        /// <summary>
+        /// Keeps the window once it is created, so only its first opening loads and creates it.
+        /// </summary>
+        [field: SerializeField] public bool IsKeptAfterClose { get; private set; }
+
         // we can't know the window type before load, so we store it
         [SerializeField, InspectorReadOnly] private string _windowTypeName;
 

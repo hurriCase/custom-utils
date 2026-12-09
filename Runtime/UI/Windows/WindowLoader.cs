@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using CustomUtils.Runtime.AddressableSystem;
 using CustomUtils.Runtime.Extensions.Observables;
@@ -18,9 +19,11 @@ namespace CustomUtils.Runtime.UI.Windows
     {
         internal Observable<WindowBase> OnCreated => _created;
 
+        private static readonly TimeSpan _creationFrameBudget = TimeSpan.FromMilliseconds(30);
+
         private readonly Subject<WindowBase> _created = new();
         private readonly Dictionary<Type, UniTask<WindowBase>> _windows = new();
-        private readonly Dictionary<Type, AssetReferenceT<GameObject>> _lazyReferences = new();
+        private readonly Dictionary<Type, LazyWindowReference> _lazyReferences = new();
         private readonly Dictionary<WindowBase, GameObject> _lazyPrefabs = new();
 
         private readonly IAddressablesLoader _addressablesLoader;
@@ -43,16 +46,34 @@ namespace CustomUtils.Runtime.UI.Windows
         internal async UniTask LoadAsync(
             IReadOnlyList<AssetReferenceT<GameObject>> windowReferences,
             IReadOnlyList<LazyWindowReference> lazyWindowReferences,
+            IProgress<float> progress,
             CancellationToken token)
         {
             foreach (var lazyReference in lazyWindowReferences)
-                _lazyReferences[lazyReference.WindowType] = lazyReference.Prefab;
+                _lazyReferences[lazyReference.WindowType] = lazyReference;
 
-            foreach (var reference in windowReferences)
+            var prefabLoads = new UniTask<GameObject>[windowReferences.Count];
+            for (var i = 0; i < windowReferences.Count; i++)
             {
-                var prefab = await _addressablesLoader.LoadAsync<GameObject>(reference, token);
+                var reference = windowReferences[i];
+                prefabLoads[i] = _addressablesLoader.LoadAsync<GameObject>(reference, token);
+            }
+
+            var frameStopwatch = Stopwatch.StartNew();
+            for (var i = 0; i < prefabLoads.Length; i++)
+            {
+                var prefab = await prefabLoads[i];
                 var window = CreateWindow(prefab);
                 _windows[window.GetType()] = UniTask.FromResult(window);
+
+                var createdRatio = (float)(i + 1) / prefabLoads.Length;
+                progress?.Report(createdRatio);
+
+                if (frameStopwatch.Elapsed < _creationFrameBudget)
+                    continue;
+
+                await UniTask.Yield(token);
+                frameStopwatch.Restart();
             }
         }
 
@@ -87,9 +108,12 @@ namespace CustomUtils.Runtime.UI.Windows
 
         private async UniTask<WindowBase> LoadLazyAsync(Type windowType)
         {
-            var reference = _lazyReferences[windowType];
-            var prefab = await _addressablesLoader.LoadAsync<GameObject>(reference, _lifetimeToken);
+            var lazyReference = _lazyReferences[windowType];
+            var prefab = await _addressablesLoader.LoadAsync<GameObject>(lazyReference.Prefab, _lifetimeToken);
             var window = CreateWindow(prefab);
+            if (lazyReference.IsKeptAfterClose)
+                return window;
+
             _lazyPrefabs[window] = prefab;
 
             window.OnHidden
@@ -103,7 +127,7 @@ namespace CustomUtils.Runtime.UI.Windows
         {
             await UniTask.NextFrame(_lifetimeToken);
 
-            var isUsed = !window || window.State != WindowState.Closed;
+            var isUsed = !window || window.Lifecycle.State != WindowState.Closed;
             if (isUsed)
                 return;
 

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using CustomUtils.Runtime.AddressableSystem;
@@ -50,10 +50,10 @@ namespace CustomUtils.Runtime.UI.Windows
         private StackTransition _transition;
         private WindowLoader _windowLoader;
 
-        [Inject]
         /// <summary>
         /// Receives the dependencies from VContainer.
         /// </summary>
+        [Inject]
         public void Inject(IObjectResolver objectResolver, IAddressablesLoader addressablesLoader)
         {
             _transition = new StackTransition(_stack, destroyCancellationToken);
@@ -62,12 +62,14 @@ namespace CustomUtils.Runtime.UI.Windows
         }
 
         /// <summary>
-        /// Loads and creates every non-lazy window. Call it once before opening windows.
+        /// Loads and creates every non-lazy window, reporting the share of created windows to
+        /// <paramref name="progress"/>. Call it once before opening windows.
         /// </summary>
-        public virtual async UniTask InitializeAsync(CancellationToken token = default)
+        public virtual async UniTask InitializeAsync(CancellationToken token = default,
+            IProgress<float> progress = null)
         {
             var sourceWithDestroy = token.CreateLinkedTokenSourceWithDestroy(this);
-            await _windowLoader.LoadAsync(_windowReferences, _lazyWindowReferences, sourceWithDestroy.Token);
+            await _windowLoader.LoadAsync(_windowReferences, _lazyWindowReferences, progress, sourceWithDestroy.Token);
         }
 
         /// <summary>
@@ -166,7 +168,7 @@ namespace CustomUtils.Runtime.UI.Windows
 
         private void SetUpWindow(WindowBase window)
         {
-            window.OnHiding
+            window.Lifecycle.OnHiding
                 .SubscribeSelf(this, static (hidingWindow, self) => self.HandleHiding(hidingWindow))
                 .RegisterTo(destroyCancellationToken);
 
@@ -177,7 +179,7 @@ namespace CustomUtils.Runtime.UI.Windows
 
             _stack.HoldInitial(window);
             window.transform.SetAsFirstSibling();
-            window.ShowBackground();
+            window.Lifecycle.ShowBackground();
         }
 
         private async UniTask<WindowBase> OpenAsync(WindowBase window, CancellationToken token)
@@ -214,7 +216,9 @@ namespace CustomUtils.Runtime.UI.Windows
 
         private void ArrangeOver(WindowBase coveredWindow, WindowBase window)
         {
-            var isRevealedBySlide = coveredWindow.IsSlideOver && !window.IsSlideOver;
+            var coveredVisibility = coveredWindow.Lifecycle.VisibilityHandler;
+            var visibility = window.Lifecycle.VisibilityHandler;
+            var isRevealedBySlide = coveredVisibility.IsSlideOver && !visibility.IsSlideOver;
             if (!isRevealedBySlide)
             {
                 if (!window.IsInFrontOf(coveredWindow))
@@ -226,7 +230,7 @@ namespace CustomUtils.Runtime.UI.Windows
             if (window.IsInFrontOf(coveredWindow))
                 window.transform.SetSiblingIndex(coveredWindow.transform.GetSiblingIndex());
 
-            window.ShowBackground();
+            window.Lifecycle.ShowBackground();
         }
 
         private void HandleHiding(WindowBase window)
