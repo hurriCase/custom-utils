@@ -71,8 +71,8 @@
         },
         {
             "name": "com.unity.ugui",
-            "expression": "7.0.0",
-            "define": "UGUI_7_OR_NEWER"
+            "expression": "2.7.0",
+            "define": "UGUI_2_7_OR_NEWER"
         }
     ],
     "noEngineReferences": false

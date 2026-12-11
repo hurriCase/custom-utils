@@ -126,7 +126,7 @@ namespace CustomUtils.Runtime.UI.Theme
             _vertexWriter.Write(vertexHelper, _graphic, gradientVertexData);
         }
 
-#if !UGUI_7_OR_NEWER
+#if !UGUI_2_7_OR_NEWER
         void IMeshModifier.ModifyMesh(Mesh mesh) { }
 #endif
 
