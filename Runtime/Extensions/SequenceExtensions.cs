@@ -1,4 +1,6 @@
 ﻿#if PRIMETWEEN_INSTALLED
+using System.Threading;
+using Cysharp.Threading.Tasks;
 using JetBrains.Annotations;
 using PrimeTween;
 using UnityEngine;
@@ -11,6 +13,16 @@ namespace CustomUtils.Runtime.Extensions
     [PublicAPI]
     public static class SequenceExtensions
     {
+        /// <summary>
+        /// Converts the sequence into a <see cref="UniTask"/> that completes with the sequence
+        /// and stops waiting when the token is cancelled.
+        /// </summary>
+        /// <param name="sequence">The sequence to await.</param>
+        /// <param name="token">The token that cancels the wait.</param>
+        /// <returns>A task that completes when the sequence finishes.</returns>
+        public static UniTask ToUniTask(this Sequence sequence, CancellationToken token) =>
+            sequence.ToYieldInstruction().ToUniTask(cancellationToken: token);
+
         /// <summary>
         /// Creates a sequence that simultaneously tweens the RectTransform's anchored position and rotation.
         /// </summary>

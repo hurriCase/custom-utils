@@ -1,5 +1,7 @@
 #if PRIMETWEEN_PRO_INSTALLED
 using System.Reflection;
+using System.Threading;
+using Cysharp.Threading.Tasks;
 using JetBrains.Annotations;
 using PrimeTween;
 using UnityEngine;
@@ -84,6 +86,19 @@ namespace CustomUtils.Runtime.Extensions
             }
 
             return duration;
+        }
+
+        /// <summary>
+        /// Plays the animation from the beginning and returns a <see cref="UniTask"/> that completes with it
+        /// and stops waiting when the token is cancelled.
+        /// </summary>
+        /// <param name="animation">The animation to play.</param>
+        /// <param name="token">The token that cancels the wait.</param>
+        /// <returns>A task that completes when the animation finishes.</returns>
+        public static UniTask PlayAsync(this TweenAnimation animation, CancellationToken token)
+        {
+            animation.Trigger();
+            return animation.ToYieldInstruction().ToUniTask(cancellationToken: token);
         }
     }
 }
