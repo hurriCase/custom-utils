@@ -36,6 +36,16 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             _hiddenContent.Pause();
         }
 
+        internal void PauseScrolling()
+        {
+            _hiddenContent.PauseScrolling();
+        }
+
+        internal void ResumeScrolling()
+        {
+            _hiddenContent.ResumeScrolling();
+        }
+
         internal void DrawBehind(WindowCanvas windowCanvas)
         {
             if (!_isDrawnBehind)

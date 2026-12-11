@@ -17,6 +17,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
         private readonly List<TMP_Text> _scaleTrackingPausedTexts = new();
         private readonly List<TweenAnimationComponent> _pausedLoopAnimations = new();
         private readonly List<Behaviour> _pausedFrameUpdaters = new();
+        private readonly List<ScrollRect> _pausedScrollRects = new();
         private readonly Component _root;
         private readonly RectMask2D[] _rectMasks;
 
@@ -33,6 +34,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             PauseTextScaleTracking();
             PauseLoopAnimations();
             PauseFrameUpdaters();
+            PauseScrolling();
         }
 
         internal void Resume()
@@ -41,6 +43,32 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             ResumeTextScaleTracking();
             ResumeLoopAnimations();
             ResumeFrameUpdaters();
+            ResumeScrolling();
+        }
+
+        // ScrollRect measures its content through world matrices, which collapse while the window animates through
+        // scale zero, and then clamps the content to a wrong offset that it keeps afterwards
+        internal void PauseScrolling()
+        {
+            if (_pausedScrollRects.Count > 0)
+                return;
+
+            _root.GetComponentsInChildren(_pausedScrollRects);
+            _pausedScrollRects.RemoveAll(static scrollRect => !scrollRect.enabled);
+
+            foreach (var scrollRect in _pausedScrollRects)
+                scrollRect.enabled = false;
+        }
+
+        internal void ResumeScrolling()
+        {
+            foreach (var scrollRect in _pausedScrollRects)
+            {
+                if (scrollRect)
+                    scrollRect.enabled = true;
+            }
+
+            _pausedScrollRects.Clear();
         }
 
         private void SetRectMasksEnabled(bool isEnabled)
@@ -54,7 +82,6 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             if (_pausedFrameUpdaters.Count > 0)
                 return;
 
-            PauseFrameUpdaters<ScrollRect>();
 #if UNITY_6000_6_OR_NEWER
             PauseFrameUpdaters<UnitySafeArea>();
 #endif
@@ -113,7 +140,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             if (_scaleTrackingPausedTexts.Count > 0)
                 return;
 
-            _root.GetComponentsInChildren(true, _scaleTrackingPausedTexts);
+            _root.GetComponentsInChildren(false, _scaleTrackingPausedTexts);
             _scaleTrackingPausedTexts.RemoveAll(static text => text.isTextObjectScaleStatic);
 
             foreach (var text in _scaleTrackingPausedTexts)

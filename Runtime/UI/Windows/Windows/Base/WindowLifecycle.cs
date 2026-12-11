@@ -47,6 +47,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             var showingState = isReturning ? WindowState.Returning : WindowState.Opening;
             State = showingState;
             Canvas.SetVisible(true);
+            Canvas.PauseScrolling();
 
             if (!isReturning)
                 _opening.OnNext(Unit.Default);
@@ -55,7 +56,15 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
                 await WarmUpAsync(token);
 
             var showTask = isReturning ? VisibilityHandler.ReturnAsync(token) : VisibilityHandler.ShowAsync(token);
-            await showTask;
+            try
+            {
+                await showTask;
+            }
+            finally
+            {
+                if (State == showingState)
+                    Canvas.ResumeScrolling();
+            }
 
             if (State != showingState)
                 return;
@@ -109,8 +118,11 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             var isOnScreen = IsVisible;
             State = isClosing ? WindowState.Closing : WindowState.Covering;
 
-            if (isOnScreen && !isInstant)
-                await _window.PlayHideAnimationAsync(token);
+            if (!isOnScreen || isInstant)
+                return;
+
+            Canvas.PauseScrolling();
+            await _window.PlayHideAnimationAsync(token);
         }
 
         internal async UniTask BlendOutAsync(CancellationToken token)
