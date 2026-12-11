@@ -28,10 +28,10 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Effects
         [SerializeField] private TweenSettings _releaseSettings;
 
         private readonly List<RectTransform> _children = new();
-        private readonly List<Vector2> _restPositions = new();
         private readonly List<ProceduralShadow> _restShadows = new();
         private readonly List<Vector2> _restEffectDistances = new();
         private Vector2 _pressDirection;
+        private Vector2 _appliedPressOffset;
         private float _pressProgress;
         private bool _isPressed;
         private Tween _tween;
@@ -71,9 +71,6 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Effects
             if (!_selectable.IsInteractable())
                 return;
 
-            if (_pressProgress <= 0f)
-                CaptureRestPositions();
-
             _isPressed = true;
             AnimatePress(1f, _pressSettings);
         }
@@ -85,13 +82,6 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Effects
 
             _isPressed = false;
             AnimatePress(0f, _releaseSettings);
-        }
-
-        private void CaptureRestPositions()
-        {
-            _restPositions.Clear();
-            foreach (var child in _children)
-                _restPositions.Add(child.anchoredPosition);
         }
 
         private void AnimatePress(float targetProgress, TweenSettings settings)
@@ -107,8 +97,10 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Effects
 
             var depth = _pressDepth * progress;
             var pressOffset = _pressDirection * depth;
-            for (var i = 0; i < _children.Count; i++)
-                _children[i].anchoredPosition = _restPositions[i] + pressOffset;
+            var pressOffsetDelta = pressOffset - _appliedPressOffset;
+            _appliedPressOffset = pressOffset;
+            foreach (var child in _children)
+                child.anchoredPosition += pressOffsetDelta;
 
             for (var i = 0; i < _shadowImages.Count; i++)
             {
