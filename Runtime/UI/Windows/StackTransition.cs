@@ -117,6 +117,9 @@ namespace CustomUtils.Runtime.UI.Windows
 
             HoldSharedElements(showingWindows, coveredWindows, closingWindows);
 
+            if (isUncoveredInFront)
+                RevealByFade(showingWindows, closingWindows);
+
             foreach (var window in showingWindows)
             {
                 var showTask = ShowOnOwnLifetimeAsync(window, token);
@@ -210,6 +213,19 @@ namespace CustomUtils.Runtime.UI.Windows
                 return;
 
             lifecycle.CompleteHide();
+        }
+
+        private void RevealByFade(List<WindowBase> showingWindows, IReadOnlyList<WindowBase> closingWindows)
+        {
+            var revealedWindow =
+                showingWindows.Find(static window => window.Lifecycle.VisibilityHandler.IsRevealedByFade);
+            if (!revealedWindow)
+                return;
+
+            revealedWindow.Lifecycle.ShowBackground();
+
+            foreach (var window in closingWindows)
+                window.Lifecycle.VisibilityHandler.FadeOutBackground();
         }
 
         private void HoldSharedElements(

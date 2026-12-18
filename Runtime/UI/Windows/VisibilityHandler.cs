@@ -20,6 +20,7 @@ namespace CustomUtils.Runtime.UI.Windows
     public class VisibilityHandler : MonoBehaviour, ISkippableAnimation, ISlideAnimationSource
     {
         [field: SerializeField] internal WindowMode Mode { get; private set; }
+        [field: SerializeField] internal bool IsRevealedByFade { get; private set; }
         [field: SerializeField] internal List<Button> CloseButtons { get; private set; }
 
         [SerializeField] private TweenAnimation _animation;
@@ -177,6 +178,12 @@ namespace CustomUtils.Runtime.UI.Windows
         {
             if (_backgroundAnimation)
                 _backgroundAnimation.animation.SetStateInstantly(false);
+        }
+
+        internal void FadeOutBackground()
+        {
+            if (_backgroundAnimation)
+                _backgroundAnimation.animation.PlayToState(false, 1f);
         }
 
         private async UniTask PlayVisibilityAsync(
