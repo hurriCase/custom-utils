@@ -35,14 +35,29 @@ QuadEdges CalculateQuadEdges(float2 topLeft, float2 topRight, float2 bottomRight
     return edges;
 }
 
-float SdfRoundedQuad(float4 edges, float4 radii)
+float SelectCornerRadius(float4 edges, float4 radii)
 {
     bool isRight = edges.y > edges.w;
     bool isTop = edges.x > edges.z;
-    float radius = isRight ? isTop ? radii.y : radii.z : isTop ? radii.x : radii.w;
+    return isRight ? isTop ? radii.y : radii.z : isTop ? radii.x : radii.w;
+}
+
+float SdfRoundedQuad(float4 edges, float4 radii)
+{
+    float radius = SelectCornerRadius(edges, radii);
 
     float2 q = float2(max(edges.w, edges.y), max(edges.x, edges.z)) + radius;
     return length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - radius;
+}
+
+// Outside the shape, a corner without radius measures to the nearest edge line instead of the corner point,
+// so outward offsets (outside outlines, their shadows) keep it sharp like a mitered stroke.
+float SdfMiteredRoundedQuad(float4 edges, float4 radii)
+{
+    float radius = SelectCornerRadius(edges, radii);
+
+    float2 q = float2(max(edges.w, edges.y), max(edges.x, edges.z));
+    return radius > 0.0f ? SdfRoundedQuad(edges, radii) : max(q.x, q.y);
 }
 
 float SdfRoundedQuad(QuadEdges edges, float4 radii)

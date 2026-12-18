@@ -212,7 +212,7 @@ float4 Fragment(Varyings input) : SV_Target
     UNITY_BRANCH
     if (hasRoundedCorners || isRing || hasOutline || hasShadow)
     {
-        float depth = -SdfRoundedQuad(input.edges, input.radii);
+        float depth = -SdfMiteredRoundedQuad(input.edges, input.radii);
         pixelWidth = max(fwidth(depth), MIN_COVERAGE_WIDTH);
         // The outer edge (shape plus an outside outline) is antialiased once and the outline replaces the fill
         // inside it, so the fill never bleeds through the outline's antialiased border.
@@ -255,7 +255,7 @@ float4 Fragment(Varyings input) : SV_Target
         UNITY_BRANCH
         if (result.a < 1.0h)
         {
-            float shadowDepth = -SdfRoundedQuad(input.edges - shadowShift, input.radii);
+            float shadowDepth = -SdfMiteredRoundedQuad(input.edges - shadowShift, input.radii);
             float shadowCoverage = ShapeCoverage(shadowDepth + outset, ringWidth, pixelWidth);
 
             half4 shadow = (half4)LoadStyleTexel(shadowRow, STYLE_TEXEL_COLOR);

@@ -15,6 +15,9 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Rendering
     internal sealed class ProceduralVertexEncoder
     {
         private const float AntialiasingMargin = 1f;
+        // A mitered corner of a slanted quad reaches past the outline width:
+        // twice the width covers corners down to 60 degrees.
+        private const float MiterReachScale = 2f;
         private const float NoRingWidth = -1f;
 
         private readonly StyleDataHandle _fillData = new();
@@ -23,10 +26,10 @@ namespace CustomUtils.Runtime.UI.CustomComponents.ProceduralUIImage.Rendering
 
         internal float CalculateMargin(ProceduralOutline outline, ProceduralShadow shadow)
         {
-            var outsideWidth = outline.IsVisible ? outline.Width * outline.OutsideFraction : 0f;
+            var outsideReach = outline.IsVisible ? outline.Width * outline.OutsideFraction * MiterReachScale : 0f;
             var shadowOffset = shadow.Offset;
             var shadowExtent = shadow.IsEnabled ? Mathf.Max(Mathf.Abs(shadowOffset.x), Mathf.Abs(shadowOffset.y)) : 0f;
-            var extent = Mathf.Max(outsideWidth, shadowExtent);
+            var extent = outsideReach + shadowExtent;
             return extent > 0f ? extent + AntialiasingMargin : 0f;
         }
 
