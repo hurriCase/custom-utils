@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using CustomUtils.Runtime.AddressableSystem;
+using CustomUtils.Runtime.Extensions;
 using CustomUtils.Runtime.Extensions.Observables;
 using CustomUtils.Runtime.UI.Windows.Windows.Base;
 using Cysharp.Threading.Tasks;
 using R3;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
+using UnityEngine.ResourceManagement.ResourceProviders;
 using VContainer;
 using VContainer.Unity;
 using Object = UnityEngine.Object;
@@ -77,6 +79,17 @@ namespace CustomUtils.Runtime.UI.Windows
             }
         }
 
+        internal async UniTask DownloadLazyAsync()
+        {
+            foreach (var lazyReference in _lazyReferences.Values)
+            {
+                if (_lifetimeToken.IsCancellationRequested)
+                    return;
+
+                await DownloadBundlesAsync(lazyReference.Prefab);
+            }
+        }
+
         internal async UniTask<TWindow> GetAsync<TWindow>() where TWindow : WindowBase
         {
             var windowType = typeof(TWindow);
@@ -104,6 +117,23 @@ namespace CustomUtils.Runtime.UI.Windows
         public void Dispose()
         {
             _created.Dispose();
+        }
+
+        private async UniTask DownloadBundlesAsync(AssetReferenceT<GameObject> prefab)
+        {
+            var locations = await Addressables
+                .LoadResourceLocationsAsync(prefab.RuntimeKey, typeof(GameObject))
+                .ExecuteAsyncAndRelease();
+
+            foreach (var location in locations)
+            {
+                if (!location.HasDependencies)
+                    continue;
+
+                await Addressables
+                    .LoadAssetsAsync<IAssetBundleResource>(location.Dependencies, null)
+                    .ExecuteAsyncAndRelease();
+            }
         }
 
         private async UniTask<WindowBase> LoadLazyAsync(Type windowType)

@@ -73,6 +73,23 @@ namespace CustomUtils.Runtime.UI.Windows
         }
 
         /// <summary>
+        /// Downloads the files of every lazy window without creating the windows, so their first opening doesn't wait
+        /// for the network. A failed download only logs a warning; the window downloads again when it opens.
+        /// </summary>
+        public async UniTask DownloadLazyWindowsAsync()
+        {
+            try
+            {
+                await _windowLoader.DownloadLazyAsync();
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                Debug.LogWarning($"[{nameof(WindowsController)}::{nameof(DownloadLazyWindowsAsync)}] " +
+                                 $"Lazy windows will download when they open: {exception.Message}");
+            }
+        }
+
+        /// <summary>
         /// Plays the bottom window's show. Until this call, the bottom window of a controller with an initial window
         /// shows only its background, so windows can open behind a loading screen.
         /// </summary>
