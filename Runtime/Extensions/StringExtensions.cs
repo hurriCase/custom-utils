@@ -188,6 +188,6 @@ namespace CustomUtils.Runtime.Extensions
         /// <param name="value">The object to convert.</param>
         /// <returns>A snake_case string representation of the object.</returns>
         public static string ToSnakeCase(this object value)
-            => Regex.Replace(value.ToString(), "(?<=[a-z])([A-Z])", "_$1").ToLower();
+            => Regex.Replace(value.ToString(), "(?<=[a-z])([A-Z])", "_$1").ToLowerInvariant();
     }
 }
