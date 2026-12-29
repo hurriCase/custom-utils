@@ -1,4 +1,5 @@
-﻿using CustomUtils.Editor.Scripts.UI.CustomRectTransform;
+﻿using CustomUtils.Editor.Scripts.CustomEditorUtilities.Scopes;
+using CustomUtils.Editor.Scripts.UI.CustomRectTransform;
 using UnityEngine;
 
 namespace CustomUtils.Editor.Scripts.FigmaBridge.Margins
@@ -29,6 +30,18 @@ namespace CustomUtils.Editor.Scripts.FigmaBridge.Margins
 
             var layoutData = _layoutCalculator.Calculate(target);
             LayoutAnchorsApplier.Apply(target, layoutData);
+        }
+
+        internal static void ApplyWithUndo(
+            RectTransform target,
+            RectTransformFigmaClipboardData clipboardData,
+            string undoName)
+        {
+            if (clipboardData == null)
+                return;
+
+            using (new RecordUndoScope(target, undoName))
+                Apply(target, clipboardData);
         }
 
         // Figma rotates a shape around its center, so a rotated shape gets a center pivot.
