@@ -21,6 +21,7 @@ namespace CustomUtils.Runtime.UI.Theme.ColorModifiers.Base
         {
 #if MULTI_THEME
             ThemeHandler.CurrentThemeType
+                .Where(this, static self => self.enabled)
                 .SubscribeUntilDestroy(this, static self => self.UpdateColor(self.currentColorName));
 #endif
         }

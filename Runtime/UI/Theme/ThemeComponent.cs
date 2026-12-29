@@ -133,26 +133,42 @@ namespace CustomUtils.Runtime.UI.Theme
         private void ApplyModifier(ColorType previousColorType)
         {
             var colorData = AppliedStyle.ColorData;
-            if (!CurrentColorModifier || previousColorType != colorData.ColorType)
-                CreateModifier(colorData.ColorType);
+            var needsModifierChange = !CurrentColorModifier || previousColorType != colorData.ColorType;
+            if (needsModifierChange)
+                ChangeModifier(colorData.ColorType);
 
-            CurrentColorModifier.AsNullable()?.UpdateColor(colorData.Guid);
+            CurrentColorModifier.AsNullable()?.UpdateColor(colorData.Guid, needsModifierChange);
         }
 
-        private void CreateModifier(ColorType colorType)
+        private void ChangeModifier(ColorType colorType)
         {
             var previousModifier = CurrentColorModifier;
             CurrentColorModifier = ColorModifierFactory.CreateModifier(colorType, gameObject);
             if (CurrentColorModifier)
-                CurrentColorModifier.Init(_graphic);
-
-            if (previousModifier && previousModifier != CurrentColorModifier)
             {
-                previousModifier.Dispose();
-                previousModifier.Destroy();
+                CurrentColorModifier.Init(_graphic);
+                CurrentColorModifier.enabled = true;
             }
 
+            if (previousModifier && previousModifier != CurrentColorModifier)
+                RetireModifier(previousModifier);
+
             this.MarkAsDirty();
+        }
+
+        // Destroy waits until the end of the frame, so a style that changes back within the frame
+        // would get the modifier that is about to be destroyed. In play mode the unused one is kept instead.
+        private void RetireModifier(ColorModifierBase modifier)
+        {
+            modifier.Dispose();
+
+            if (Application.isPlaying)
+            {
+                modifier.enabled = false;
+                return;
+            }
+
+            modifier.Destroy();
         }
 
         private void Refresh()
