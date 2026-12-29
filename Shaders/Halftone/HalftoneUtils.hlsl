@@ -8,13 +8,18 @@ SAMPLER(sampler_HalftoneTex);
 #define HALFTONE_BLEND_NORMAL 0
 #define HALFTONE_BLEND_MULTIPLY 2
 #define HALFTONE_BLEND_COLOR_BURN 3
+#define HALFTONE_BLEND_COLOR_DODGE 7
 #define HALFTONE_BLEND_LINEAR_DODGE 8
 #define HALFTONE_BLEND_OVERLAY 9
+#define HALFTONE_BLEND_COLOR_BURN_BLACK 10
+#define HALFTONE_BLEND_COLOR_BURN_BLACK_INVERTED 11
 
 static const float HalftoneEpsilon = 1e-4;
 // Half precision and sRGB round trips land near, not exactly on, 0 and 1; within half an 8-bit step counts as equal.
 static const float HalftoneChannelTolerance = 0.5 / 255.0;
 static const float HalftoneMidGray = 0.5;
+// Brightest channel of the dark gray dots in T_Halftone.
+static const float HalftoneDotGray = 35.0 / 255.0;
 static const float2 HalftoneUVCenter = float2(0.5, 0.5);
 
 // Blend formulas follow the W3C Compositing spec, which Figma implements.
@@ -43,6 +48,17 @@ float3 HalftoneBlendColorBurn(float3 baseColor, float3 patternColor)
     return lerp(result, 1.0, step(1.0 - HalftoneChannelTolerance, baseColor));
 }
 
+float3 HalftoneBlendColorDodge(float3 baseColor, float3 patternColor)
+{
+    float3 result = min(1.0, baseColor / max(1.0 - patternColor, HalftoneEpsilon));
+    return lerp(result, 0.0, step(baseColor, HalftoneChannelTolerance));
+}
+
+float3 HalftoneDarkenDotsToBlack(float3 patternColor)
+{
+    return saturate((patternColor - HalftoneDotGray) / (1.0 - HalftoneDotGray));
+}
+
 float3 HalftoneBlend(float3 baseColor, float3 patternColor, int blendMode)
 {
     switch (blendMode)
@@ -51,6 +67,12 @@ float3 HalftoneBlend(float3 baseColor, float3 patternColor, int blendMode)
             return HalftoneBlendMultiply(baseColor, patternColor);
         case HALFTONE_BLEND_COLOR_BURN:
             return HalftoneBlendColorBurn(baseColor, patternColor);
+        case HALFTONE_BLEND_COLOR_BURN_BLACK:
+            return HalftoneBlendColorBurn(baseColor, HalftoneDarkenDotsToBlack(patternColor));
+        case HALFTONE_BLEND_COLOR_BURN_BLACK_INVERTED:
+            return HalftoneBlendColorBurn(baseColor, 1.0 - HalftoneDarkenDotsToBlack(patternColor));
+        case HALFTONE_BLEND_COLOR_DODGE:
+            return HalftoneBlendColorDodge(baseColor, patternColor);
         // Overlay is Hard Light with the two colors swapped.
         case HALFTONE_BLEND_OVERLAY:
             return HalftoneBlendHardLight(patternColor, baseColor);
