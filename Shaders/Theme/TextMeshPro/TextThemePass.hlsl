@@ -72,6 +72,8 @@ struct Varyings
     float4 clipData : TEXCOORD2;
     float4 themeData : TEXCOORD3;
     float4 gradientSettings : TEXCOORD4;
+    // 0: whole glyph, 1: outline and shadow only, 2: face only
+    float layer : TEXCOORD7;
     #ifdef UNDERLAY_ON
     // xy: atlas position, z: distance scale, w: distance bias
     float4 underlayData : TEXCOORD5;
@@ -105,11 +107,6 @@ Varyings Vertex(Attributes input)
     position.xy += float2(_VertexOffsetX, _VertexOffsetY);
     output.positionHCS = TransformObjectToHClip(position.xyz);
 
-    #ifndef UNITY_COLORSPACE_GAMMA
-    if (_UIVertexColorAlwaysGammaSpace)
-        input.color.rgb = SRGBToLinear(input.color.rgb);
-    #endif
-
     float glyphScale = input.atlasData.w;
     float2 pixelSize;
     float scale = ComputeDistanceScale(position, input.normalOS, output.positionHCS, glyphScale, pixelSize);
@@ -138,6 +135,7 @@ Varyings Vertex(Attributes input)
 
     output.color = input.color;
     output.atlasPosition = input.atlasData.xy;
+    output.layer = input.atlasData.z;
     output.distanceSettings = float3(alphaClip, scale, bias);
     output.clipData = float4(
         position.xy * 2 - clampedClipRect.xy - clampedClipRect.zw,
@@ -147,7 +145,10 @@ Varyings Vertex(Attributes input)
     return output;
 }
 
-half4 ComposeFaceAndOutline(float signedDistance, half4 faceColor, half4 outlineColor, float outline, float softness)
+// TextThemeVertexWriter draws outlined text twice so every outline and shadow stays under every letter, like Figma:
+// layer 1 paints the outline over the whole glyph, layer 2 only the face on top. Layer 0 draws both at once.
+half4 ComposeFaceAndOutline(
+    float signedDistance, half4 faceColor, half4 outlineColor, float outline, float softness, float layer)
 {
     float faceAlpha = 1 - saturate((signedDistance - outline * 0.5f + softness * 0.5f) / (1.0f + softness));
     float outlineAlpha = saturate(signedDistance + outline * 0.5f) * sqrt(min(1.0f, outline));
@@ -155,7 +156,26 @@ half4 ComposeFaceAndOutline(float signedDistance, half4 faceColor, half4 outline
     faceColor.rgb *= faceColor.a;
     outlineColor.rgb *= outlineColor.a;
 
-    return lerp(faceColor, outlineColor, outlineAlpha) * faceAlpha;
+    if (layer < 0.5f)
+        return lerp(faceColor, outlineColor, outlineAlpha) * faceAlpha;
+
+    if (layer < 1.5f)
+        return outlineColor * faceAlpha * step(0.0001f, outline);
+
+    return faceColor * (1 - outlineAlpha) * faceAlpha;
+}
+
+// The atlas may hold a multi-channel distance (RGB, MSDF) next to the true distance (A). The median of RGB keeps
+// corners sharp and narrow gaps open. The true distance only fills holes of the median outside the letter: inside,
+// its low resolution would close the gaps. Alpha8 atlases sample RGB as 0 and read their alpha exactly as before.
+#define OUTSIDE_LETTER_DISTANCE 0.46
+
+float SampleGlyphDistance(float2 uv)
+{
+    float4 texel = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv);
+    float median = max(min(texel.r, texel.g), min(max(texel.r, texel.g), texel.b));
+    float outsideDistance = min(texel.a, OUTSIDE_LETTER_DISTANCE);
+    return median > 0 ? max(median, outsideDistance) : texel.a;
 }
 
 float4 Fragment(Varyings input) : SV_Target
@@ -164,7 +184,7 @@ float4 Fragment(Varyings input) : SV_Target
     float scale = input.distanceSettings.y;
     float bias = input.distanceSettings.z;
 
-    float glyphDistance = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.atlasPosition).a;
+    float glyphDistance = SampleGlyphDistance(input.atlasPosition);
 
     #ifndef UNDERLAY_ON
     clip(glyphDistance - alphaClip);
@@ -174,8 +194,15 @@ float4 Fragment(Varyings input) : SV_Target
     float outline = _OutlineWidth * _ScaleRatioA * scale;
     float softness = _OutlineSoftness * _ScaleRatioA * scale;
 
+    // Converting after interpolation blends vertex gradients in sRGB like Figma; converting per vertex washes them out.
+    half3 vertexColor = input.color.rgb;
+    #ifndef UNITY_COLORSPACE_GAMMA
+    if (_UIVertexColorAlwaysGammaSpace)
+        vertexColor = SRGBToLinear(vertexColor);
+    #endif
+
     half4 faceColor = _FaceColor;
-    faceColor.rgb *= input.color.rgb;
+    faceColor.rgb *= vertexColor;
 
     #ifdef THEME_GRADIENT
     faceColor *= SampleThemeGradient(input.themeData, input.gradientSettings);
@@ -186,12 +213,12 @@ float4 Fragment(Varyings input) : SV_Target
     faceColor = ApplyHalftone(faceColor, input.themeData.xy);
     #endif
 
-    half4 color = ComposeFaceAndOutline(signedDistance, faceColor, _OutlineColor, outline, softness);
+    half4 color = ComposeFaceAndOutline(signedDistance, faceColor, _OutlineColor, outline, softness, input.layer);
 
     #ifdef UNDERLAY_ON
-    float underlayDistance = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.underlayData.xy).a;
+    float underlayDistance = SampleGlyphDistance(input.underlayData.xy);
     underlayDistance *= input.underlayData.z;
-    color += input.underlayColor * saturate(underlayDistance - input.underlayData.w) * (1 - color.a);
+    color += input.underlayColor * saturate(underlayDistance - input.underlayData.w) * (1 - color.a) * step(input.layer, 1.5f);
     #endif
 
     #ifdef UNITY_UI_CLIP_RECT

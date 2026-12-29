@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using CustomUtils.Runtime.Attributes;
 using CustomUtils.Runtime.Extensions;
 using CustomUtils.Runtime.UI.Theme.Materials;
@@ -15,6 +16,12 @@ namespace CustomUtils.Runtime.UI.Theme
     {
         [SerializeField, Self] private TMP_Text _text;
         [SerializeField, Self] private ThemeComponent _themeComponent;
+
+        private const float BackLayer = 1f;
+        private const float FrontLayer = 2f;
+        private const string UnderlayKeyword = "UNDERLAY_ON";
+
+        private static readonly int _outlineWidthId = Shader.PropertyToID("_OutlineWidth");
 
         private readonly ThemeVertexWriter _vertexWriter = new();
         private readonly List<Vector4> _themeData = new();
@@ -37,9 +44,12 @@ namespace CustomUtils.Runtime.UI.Theme
 
             for (var i = 0; i < textInfo.materialCount; i++)
             {
-                var meshInfo = textInfo.meshInfo[i];
+                ref var meshInfo = ref textInfo.meshInfo[i];
                 if (!meshInfo.mesh)
                     continue;
+
+                if (HasOutlineOrShadow(meshInfo.material))
+                    SplitIntoLayers(ref meshInfo);
 
                 _themeData.Clear();
                 _gradientSettings.Clear();
@@ -58,6 +68,36 @@ namespace CustomUtils.Runtime.UI.Theme
             }
 
             _vertexWriter.EnableShaderChannels(_text);
+        }
+
+        private bool HasOutlineOrShadow(Material material) =>
+            material && material.HasFloat(_outlineWidthId)
+                     && (material.GetFloat(_outlineWidthId) > 0f || material.IsKeywordEnabled(UnderlayKeyword));
+
+        // TMP draws each glyph's outline and shadow over the glyph before it. Figma keeps every outline and shadow under
+        // every letter, so the quads are drawn twice: first all outlines and shadows, then all faces.
+        private void SplitIntoLayers(ref TMP_MeshInfo meshInfo)
+        {
+            var vertexCount = meshInfo.vertexCount;
+            if (vertexCount == 0)
+                return;
+
+            var layeredVertexCount = vertexCount * 2;
+            if (meshInfo.vertices.Length < layeredVertexCount)
+                meshInfo.ResizeMeshInfo(layeredVertexCount / 4);
+
+            Array.Copy(meshInfo.vertices, 0, meshInfo.vertices, vertexCount, vertexCount);
+            Array.Copy(meshInfo.uvs0, 0, meshInfo.uvs0, vertexCount, vertexCount);
+            Array.Copy(meshInfo.uvs2, 0, meshInfo.uvs2, vertexCount, vertexCount);
+            Array.Copy(meshInfo.colors32, 0, meshInfo.colors32, vertexCount, vertexCount);
+
+            for (var i = 0; i < vertexCount; i++)
+            {
+                meshInfo.uvs0[i].z = BackLayer;
+                meshInfo.uvs0[i + vertexCount].z = FrontLayer;
+            }
+
+            meshInfo.vertexCount = layeredVertexCount;
         }
 
         private void OnDisable()
