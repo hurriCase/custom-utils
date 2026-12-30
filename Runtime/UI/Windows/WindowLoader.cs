@@ -95,7 +95,7 @@ namespace CustomUtils.Runtime.UI.Windows
             var windowType = typeof(TWindow);
             if (!_windows.TryGetValue(windowType, out var load))
             {
-                load = LoadLazyAsync(windowType).Preserve();
+                load = LoadLazyAsync(windowType).ToAsyncLazy().Task;
                 _windows[windowType] = load;
             }
 
