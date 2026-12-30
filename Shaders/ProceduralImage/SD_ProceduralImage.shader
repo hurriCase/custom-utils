@@ -47,7 +47,7 @@
             HLSLPROGRAM
             #pragma vertex Vertex
             #pragma fragment Fragment
-            #pragma target 3.0
+            #pragma target 3.5
 
             #pragma multi_compile_local _ UNITY_UI_CLIP_RECT
 

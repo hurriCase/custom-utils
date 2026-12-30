@@ -24,6 +24,7 @@ CBUFFER_END
 TEXTURE2D(_ThemeStyleData);
 
 #define NO_STYLE_ROW -1
+#define NO_GRADIENT -1.0f
 #define STYLE_TEXEL_GRADIENT 0
 #define STYLE_TEXEL_HALFTONE 1
 #define STYLE_TEXEL_PATTERN 2
@@ -52,22 +53,30 @@ struct Attributes
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
+// The styles are the same for the whole element, so they are read and prepared once per vertex:
+// style texels are 128 bits wide and too slow to read on every pixel of a full-screen image.
 struct Varyings
 {
     float4 positionHCS : SV_POSITION;
     float4 color : COLOR;
-    // Canvas space position.
-    float4 worldPosition : TEXCOORD0;
-    // Sprite uv (xy), position within the rect (zw) for gradients and halftone.
-    float4 uvAndPosition : TEXCOORD1;
+    // Sprite uv (xy), canvas space position (zw).
+    float4 uvAndCanvasPosition : TEXCOORD0;
+    // Position within the rect (xy), halftone uv of the fill (zw).
+    float4 positionAndPatternUV : TEXCOORD1;
     float4 edges : TEXCOORD2;
-    float4 radii : TEXCOORD3;
     // Ring width (x), outline width (y), outline fraction outside the edge (z), tint alpha without the fill style (w).
-    float4 effectParams : TEXCOORD4;
-    // Fill (x), outline (y) and shadow (z) style rows.
-    float3 styleRows : TEXCOORD5;
-    // Shadow offset in canvas space (xy) and the rect's aspect ratio (z).
-    float3 shadowOffsetAndAspect : TEXCOORD6;
+    float4 effectParams : TEXCOORD3;
+    nointerpolation float4 radii : TEXCOORD4;
+    // Atlas row coordinate or NO_GRADIENT (x), type (y), direction of a linear gradient, otherwise rotation and
+    // diamond direction (zw).
+    nointerpolation float4 fillGradient : TEXCOORD5;
+    // Fill halftone opacity, 0 without a halftone (x), its blend mode (y), shadow offset in canvas space (zw).
+    nointerpolation float4 fillPatternAndShadowOffset : TEXCOORD6;
+    nointerpolation half4 outlineColor : TEXCOORD7;
+    // Transparent without a shadow.
+    nointerpolation half4 shadowColor : TEXCOORD8;
+    // Outline style row (x), 1 when the outline has a gradient or halftone (y), the rect's aspect ratio (z).
+    nointerpolation float3 outlineStyleAndAspect : TEXCOORD9;
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
@@ -92,6 +101,18 @@ float4 LoadStyleColor(int row)
     return row == NO_STYLE_ROW ? 1.0f : LoadStyleTexel(row, STYLE_TEXEL_COLOR);
 }
 
+float4 PrepareFillGradient(float4 gradient)
+{
+    if (gradient.x < 0.0f)
+        return NO_GRADIENT;
+
+    float2 settings = gradient.zw;
+    if ((int)round(gradient.y) == GRADIENT_TYPE_LINEAR)
+        sincos(DegToRad(gradient.z), settings.y, settings.x);
+
+    return float4(CalculateGradientRowCoordinate(gradient.x), gradient.y, settings);
+}
+
 Varyings Vertex(Attributes input)
 {
     Varyings output;
@@ -99,15 +120,18 @@ Varyings Vertex(Attributes input)
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
-    output.worldPosition = input.positionOS;
+    float2 position = input.uv0.zw;
+    // A mirrored element may flip the tangent's sign, which the aspect ratio must not follow.
+    float aspectRatio = abs(input.tangent.w);
+    float3 styleRows = UnpackStyleRows(input.uv3.w);
+    int fillRow = (int)round(styleRows.x);
+    int outlineRow = (int)round(styleRows.y);
+    int shadowRow = (int)round(styleRows.z);
+
     output.positionHCS = TransformObjectToHClip(input.positionOS.xyz);
-    output.uvAndPosition.xy = TRANSFORM_TEX(input.uv0.xy, _MainTex);
-    output.uvAndPosition.zw = input.uv0.zw;
+    output.uvAndCanvasPosition = float4(TRANSFORM_TEX(input.uv0.xy, _MainTex), input.positionOS.xy);
     output.edges = input.uv1;
     output.radii = input.uv2;
-    output.styleRows = UnpackStyleRows(input.uv3.w);
-    // A mirrored element may flip the tangent's sign, which the aspect ratio must not follow.
-    output.shadowOffsetAndAspect = float3(input.tangent.xy, abs(input.tangent.w));
 
     #ifndef UNITY_COLORSPACE_GAMMA
     if (_UIVertexColorAlwaysGammaSpace)
@@ -115,17 +139,67 @@ Varyings Vertex(Attributes input)
     #endif
 
     float4 tint = input.color * _Color;
-    int fillRow = (int)round(output.styleRows.x);
     output.color = tint * LoadStyleColor(fillRow);
     output.effectParams = float4(input.uv3.xyz, tint.a);
+
+    output.fillGradient = NO_GRADIENT;
+    float2 patternUV = 0.0f;
+    float2 patternSettings = 0.0f;
+    if (fillRow != NO_STYLE_ROW)
+    {
+        output.fillGradient = PrepareFillGradient(LoadStyleTexel(fillRow, STYLE_TEXEL_GRADIENT));
+
+        float4 halftone = LoadStyleTexel(fillRow, STYLE_TEXEL_HALFTONE);
+        if (halftone.x >= 0.5f)
+        {
+            float4 pattern = LoadStyleTexel(fillRow, STYLE_TEXEL_PATTERN);
+            patternUV = CalculateHalftoneUV(position, aspectRatio, pattern.xy, pattern.zw, halftone.w);
+            patternSettings = halftone.yz;
+        }
+    }
+
+    output.positionAndPatternUV = float4(position, patternUV);
+    output.fillPatternAndShadowOffset = float4(patternSettings, input.tangent.xy);
+
+    output.outlineColor = 0.0h;
+    float hasOutlineStyle = 0.0f;
+    if (outlineRow != NO_STYLE_ROW)
+    {
+        output.outlineColor = (half4)LoadStyleTexel(outlineRow, STYLE_TEXEL_COLOR);
+        float outlineGradientRow = LoadStyleTexel(outlineRow, STYLE_TEXEL_GRADIENT).x;
+        float isOutlineHalftone = LoadStyleTexel(outlineRow, STYLE_TEXEL_HALFTONE).x;
+        hasOutlineStyle = outlineGradientRow >= 0.0f || isOutlineHalftone >= 0.5f ? 1.0f : 0.0f;
+    }
+
+    output.outlineStyleAndAspect = float3(outlineRow, hasOutlineStyle, aspectRatio);
+    output.shadowColor = shadowRow == NO_STYLE_ROW ? 0.0h : (half4)LoadStyleTexel(shadowRow, STYLE_TEXEL_COLOR);
     return output;
 }
 
-half4 ApplyStyle(half4 color, int row, float2 position, float aspectRatio)
+half4 ApplyFillStyle(half4 color, Varyings input)
 {
-    if (row == NO_STYLE_ROW)
+    float4 gradient = input.fillGradient;
+    if (gradient.x >= 0.0f)
+    {
+        float2 centerPoint = input.positionAndPatternUV.xy - 0.5f;
+        int gradientType = (int)round(gradient.y);
+        float time = gradientType == GRADIENT_TYPE_LINEAR
+            ? dot(centerPoint, gradient.zw) + 0.5f
+            : ComputeGradientTime(centerPoint, gradientType, gradient.z, (int)round(gradient.w));
+        color *= SAMPLE_TEXTURE2D(_GradientAtlas, sampler_GradientAtlas, float2(time, gradient.x));
+    }
+
+    half patternOpacity = input.fillPatternAndShadowOffset.x;
+    if (patternOpacity <= 0.0h)
         return color;
 
+    return ApplyHalftonePattern(color, input.positionAndPatternUV.zw, patternOpacity,
+        (int)round(input.fillPatternAndShadowOffset.y));
+}
+
+// Outlines with a gradient or halftone are rare and thin, so they still read their style per pixel.
+half4 ApplyOutlineStyle(half4 color, int row, float2 position, float aspectRatio)
+{
     float4 gradient = LoadStyleTexel(row, STYLE_TEXEL_GRADIENT);
     float4 halftone = LoadStyleTexel(row, STYLE_TEXEL_HALFTONE);
 
@@ -136,8 +210,8 @@ half4 ApplyStyle(half4 color, int row, float2 position, float aspectRatio)
         return color;
 
     float4 pattern = LoadStyleTexel(row, STYLE_TEXEL_PATTERN);
-    return ApplyHalftonePattern(color, position, aspectRatio, pattern.xy, pattern.zw, halftone.y,
-        (int)round(halftone.z), halftone.w);
+    float2 patternUV = CalculateHalftoneUV(position, aspectRatio, pattern.xy, pattern.zw, halftone.w);
+    return ApplyHalftonePattern(color, patternUV, halftone.y, (int)round(halftone.z));
 }
 
 // Antialiased coverage of a depth that is positive inside, fading over the depth change of one screen pixel.
@@ -185,11 +259,7 @@ half4 BlendOver(half4 top, half4 bottom)
 
 float4 Fragment(Varyings input) : SV_Target
 {
-    float2 position = input.uvAndPosition.zw;
-    float aspectRatio = input.shadowOffsetAndAspect.z;
-    int fillRow = (int)round(input.styleRows.x);
-    int outlineRow = (int)round(input.styleRows.y);
-    int shadowRow = (int)round(input.styleRows.z);
+    int outlineRow = (int)round(input.outlineStyleAndAspect.x);
     float ringWidth = input.effectParams.x;
     float outlineWidth = input.effectParams.y;
     float outlineOutside = input.effectParams.z;
@@ -198,7 +268,7 @@ float4 Fragment(Varyings input) : SV_Target
     float outset = hasOutline ? outlineWidth * outlineOutside : 0.0f;
     float inset = hasOutline ? outlineWidth - outset : 0.0f;
 
-    bool hasShadow = shadowRow != NO_STYLE_ROW;
+    bool hasShadow = input.shadowColor.a > 0.0h;
     bool hasRoundedCorners = any(input.radii > 0.0f);
     bool isRing = ringWidth > 0.0f;
 
@@ -224,16 +294,22 @@ float4 Fragment(Varyings input) : SV_Target
     // The tint alpha carries canvas group fading, so it fades the shadow and the outline too.
     half tintAlpha = input.effectParams.w;
 
-    half4 sprite = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uvAndPosition.xy);
+    half4 sprite = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uvAndCanvasPosition.xy);
     half4 fill = (sprite + _TextureSampleAdd) * input.color;
-    fill = ApplyStyle(fill, fillRow, position, aspectRatio);
+    fill = ApplyFillStyle(fill, input);
     fill.a *= fillMask;
 
     half4 result = fill;
 
     if (hasOutline)
     {
-        half4 outline = ApplyStyle((half4)LoadStyleColor(outlineRow), outlineRow, position, aspectRatio);
+        half4 outline = input.outlineColor;
+
+        UNITY_BRANCH
+        if (input.outlineStyleAndAspect.y > 0.5f)
+            outline = ApplyOutlineStyle(outline, outlineRow, input.positionAndPatternUV.xy,
+                input.outlineStyleAndAspect.z);
+
         outline.a *= outlineMask * tintAlpha;
         result = BlendOver(outline, result);
     }
@@ -246,8 +322,8 @@ float4 Fragment(Varyings input) : SV_Target
     UNITY_BRANCH
     if (hasShadow)
     {
-        float2 shadowOffset = input.shadowOffsetAndAspect.xy;
-        float4 shadowShift = CalculateShadowShift(input.worldPosition.xy, input.edges, shadowOffset);
+        float2 shadowOffset = input.fillPatternAndShadowOffset.zw;
+        float4 shadowShift = CalculateShadowShift(input.uvAndCanvasPosition.zw, input.edges, shadowOffset);
 
         // The shape hides its own shadow where it's opaque, so only the pixels it doesn't fully cover pay for it.
         // This branch differs between pixels, so it takes no derivatives: the shadow is the shape moved, so its depth
@@ -258,14 +334,14 @@ float4 Fragment(Varyings input) : SV_Target
             float shadowDepth = -SdfMiteredRoundedQuad(input.edges - shadowShift, input.radii);
             float shadowCoverage = ShapeCoverage(shadowDepth + outset, ringWidth, pixelWidth);
 
-            half4 shadow = (half4)LoadStyleTexel(shadowRow, STYLE_TEXEL_COLOR);
+            half4 shadow = input.shadowColor;
             shadow.a *= shadowCoverage * tintAlpha;
             result = BlendOver(result, shadow);
         }
     }
 
     #ifdef UNITY_UI_CLIP_RECT
-    result.a *= UnityGet2DClipping(input.worldPosition.xy, _ClipRect);
+    result.a *= UnityGet2DClipping(input.uvAndCanvasPosition.zw, _ClipRect);
     #endif
 
     clip(result.a - 0.001f);

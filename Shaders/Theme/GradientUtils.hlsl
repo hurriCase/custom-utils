@@ -33,6 +33,11 @@ float ComputeGradientTime(float2 centerPoint, int gradientType, float rotation, 
     }
 }
 
+float CalculateGradientRowCoordinate(float atlasRow)
+{
+    return (atlasRow + 0.5f) / _GradientAtlasHeight;
+}
+
 // themeData: position within the element (xy), atlas row (z), gradient type (w).
 // gradientSettings: rotation in degrees (x), diamond direction (y).
 half4 SampleThemeGradient(float4 themeData, float4 gradientSettings)
@@ -44,7 +49,7 @@ half4 SampleThemeGradient(float4 themeData, float4 gradientSettings)
     int diamondDirection = (int)round(gradientSettings.y);
 
     float time = ComputeGradientTime(centerPoint, gradientType, rotation, diamondDirection);
-    float atlasRowCoordinate = (atlasRow + 0.5f) / _GradientAtlasHeight;
+    float atlasRowCoordinate = CalculateGradientRowCoordinate(atlasRow);
     return SAMPLE_TEXTURE2D(_GradientAtlas, sampler_GradientAtlas, float2(time, atlasRowCoordinate));
 }
 

@@ -23,43 +23,43 @@ static const float HalftoneDotGray = 35.0 / 255.0;
 static const float2 HalftoneUVCenter = float2(0.5, 0.5);
 
 // Blend formulas follow the W3C Compositing spec, which Figma implements.
-float3 HalftoneBlendMultiply(float3 baseColor, float3 patternColor)
+half3 HalftoneBlendMultiply(half3 baseColor, half3 patternColor)
 {
     return baseColor * patternColor;
 }
 
-float3 HalftoneBlendScreen(float3 baseColor, float3 patternColor)
+half3 HalftoneBlendScreen(half3 baseColor, half3 patternColor)
 {
     return baseColor + patternColor - baseColor * patternColor;
 }
 
-float3 HalftoneBlendHardLight(float3 baseColor, float3 patternColor)
+half3 HalftoneBlendHardLight(half3 baseColor, half3 patternColor)
 {
-    float3 isLighterThanMidGray = step(HalftoneMidGray, patternColor);
-    float3 multiplied = HalftoneBlendMultiply(baseColor, 2.0 * patternColor);
-    float3 screened = HalftoneBlendScreen(baseColor, 2.0 * patternColor - 1.0);
+    half3 isLighterThanMidGray = step(HalftoneMidGray, patternColor);
+    half3 multiplied = HalftoneBlendMultiply(baseColor, 2.0 * patternColor);
+    half3 screened = HalftoneBlendScreen(baseColor, 2.0 * patternColor - 1.0);
     return lerp(multiplied, screened, isLighterThanMidGray);
 }
 
-float3 HalftoneBlendColorBurn(float3 baseColor, float3 patternColor)
+half3 HalftoneBlendColorBurn(half3 baseColor, half3 patternColor)
 {
-    float3 result = 1.0 - min(1.0, (1.0 - baseColor) / max(patternColor, HalftoneEpsilon));
+    half3 result = 1.0 - min(1.0, (1.0 - baseColor) / max(patternColor, HalftoneEpsilon));
     result = lerp(result, 0.0, step(patternColor, HalftoneChannelTolerance));
     return lerp(result, 1.0, step(1.0 - HalftoneChannelTolerance, baseColor));
 }
 
-float3 HalftoneBlendColorDodge(float3 baseColor, float3 patternColor)
+half3 HalftoneBlendColorDodge(half3 baseColor, half3 patternColor)
 {
-    float3 result = min(1.0, baseColor / max(1.0 - patternColor, HalftoneEpsilon));
+    half3 result = min(1.0, baseColor / max(1.0 - patternColor, HalftoneEpsilon));
     return lerp(result, 0.0, step(baseColor, HalftoneChannelTolerance));
 }
 
-float3 HalftoneDarkenDotsToBlack(float3 patternColor)
+half3 HalftoneDarkenDotsToBlack(half3 patternColor)
 {
     return saturate((patternColor - HalftoneDotGray) / (1.0 - HalftoneDotGray));
 }
 
-float3 HalftoneBlend(float3 baseColor, float3 patternColor, int blendMode)
+half3 HalftoneBlend(half3 baseColor, half3 patternColor, int blendMode)
 {
     switch (blendMode)
     {
@@ -83,18 +83,18 @@ float3 HalftoneBlend(float3 baseColor, float3 patternColor, int blendMode)
 
 // Figma's Plus lighter is a compositing operator, not a blend mode: the pattern is added scaled by its alpha
 // instead of the blended result being faded in by alpha.
-float3 HalftoneComposite(float3 baseColor, float3 patternColor, float patternAlpha, int blendMode)
+half3 HalftoneComposite(half3 baseColor, half3 patternColor, half patternAlpha, int blendMode)
 {
     if (blendMode == HALFTONE_BLEND_LINEAR_DODGE)
         return min(baseColor + patternColor * patternAlpha, 1.0);
 
-    float3 blendedColor = saturate(HalftoneBlend(baseColor, patternColor, blendMode));
+    half3 blendedColor = saturate(HalftoneBlend(baseColor, patternColor, blendMode));
     return lerp(baseColor, blendedColor, patternAlpha);
 }
 
 // Figma blends in sRGB, so in a Linear project the math runs in gamma space. The fast conversions are close
 // approximations of the exact sRGB curve, which costs a pow per channel on every pixel.
-float3 HalftoneToBlendSpace(float3 color)
+half3 HalftoneToBlendSpace(half3 color)
 {
     #ifdef UNITY_COLORSPACE_GAMMA
     return saturate(color);
@@ -103,7 +103,7 @@ float3 HalftoneToBlendSpace(float3 color)
     #endif
 }
 
-float3 HalftoneFromBlendSpace(float3 color)
+half3 HalftoneFromBlendSpace(half3 color)
 {
     #ifdef UNITY_COLORSPACE_GAMMA
     return color;
@@ -112,19 +112,17 @@ float3 HalftoneFromBlendSpace(float3 color)
     #endif
 }
 
-half4 ApplyHalftonePattern(
-    half4 baseColor,
+// Affine in the element's position, so graphics with a quad mesh can compute it per vertex.
+float2 CalculateHalftoneUV(
     float2 uv,
     float aspectRatio,
     float2 patternOffset,
     float2 patternScale,
-    float patternOpacity,
-    int blendMode,
     float patternRotation)
 {
     float2 rotatedUV = uv;
 
-    // Uniform per element, so the pattern sample below keeps defined derivatives.
+    // Uniform per element, so the pattern sample keeps defined derivatives.
     UNITY_BRANCH
     if (patternRotation != 0.0)
     {
@@ -141,23 +139,26 @@ half4 ApplyHalftonePattern(
         ) / aspectScale + HalftoneUVCenter;
     }
 
-    float2 patternUV = rotatedUV * patternScale + patternOffset;
+    return rotatedUV * patternScale + patternOffset;
+}
 
+half4 ApplyHalftonePattern(half4 baseColor, float2 patternUV, half patternOpacity, int blendMode)
+{
     float2 withinBounds = step(0.0, patternUV) * step(patternUV, 1.0);
-    float insidePattern = withinBounds.x * withinBounds.y;
+    half insidePattern = withinBounds.x * withinBounds.y;
 
     half4 pattern = SAMPLE_TEXTURE2D(_HalftoneTex, sampler_HalftoneTex, patternUV);
 
-    float patternAlpha = pattern.a * insidePattern * patternOpacity;
+    half patternAlpha = pattern.a * insidePattern * patternOpacity;
 
     // Where the pattern adds nothing (outside its bounds, transparent texels, zero opacity) the blend leaves the base
     // color unchanged, so the color space round trips and the blend are skipped there.
     if (patternAlpha <= 0.0)
         return baseColor;
 
-    float3 baseColorBlend = HalftoneToBlendSpace(baseColor.rgb);
-    float3 patternColorBlend = HalftoneToBlendSpace(pattern.rgb);
-    float3 finalColor = HalftoneComposite(baseColorBlend, patternColorBlend, patternAlpha, blendMode);
+    half3 baseColorBlend = HalftoneToBlendSpace(baseColor.rgb);
+    half3 patternColorBlend = HalftoneToBlendSpace(pattern.rgb);
+    half3 finalColor = HalftoneComposite(baseColorBlend, patternColorBlend, patternAlpha, blendMode);
 
     return half4(HalftoneFromBlendSpace(finalColor), baseColor.a);
 }
@@ -166,8 +167,8 @@ half4 ApplyHalftonePattern(
 #ifndef HALFTONE_EXTERNAL_PARAMS
 half4 ApplyHalftone(half4 baseColor, float2 uv)
 {
-    return ApplyHalftonePattern(baseColor, uv, _AspectRatio, _PatternOffset.xy, _PatternScale.xy,
-        _PatternOpacity, (int)_BlendMode, _PatternRotation);
+    float2 patternUV = CalculateHalftoneUV(uv, _AspectRatio, _PatternOffset.xy, _PatternScale.xy, _PatternRotation);
+    return ApplyHalftonePattern(baseColor, patternUV, _PatternOpacity, (int)_BlendMode);
 }
 #endif
 
