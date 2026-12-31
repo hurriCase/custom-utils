@@ -22,6 +22,8 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
         private readonly Subject<Unit> _shown = new();
         private readonly Subject<WindowBase> _hidden = new();
         private readonly Subject<WindowBase> _hiding = new();
+        private readonly CancellationTokenSource _destroyTokenSource = new();
+        private readonly CancellationToken _destroyToken;
         private readonly WindowBase _window;
         private readonly CanvasGroup _canvasGroup;
         private bool _isWarmUpPending = true;
@@ -36,6 +38,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             VisibilityHandler = visibilityHandler;
             Canvas = new WindowCanvas(canvas);
             _canvasGroup = canvasGroup;
+            _destroyToken = _destroyTokenSource.Token;
         }
 
         internal async UniTask ShowAsync(CancellationToken token)
@@ -85,7 +88,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
                 return;
 
             var closedOrReopened = _hidden.AsUnitObservable().Merge(_opening);
-            await closedOrReopened.FirstAsync(token);
+            await WaitForFirstAsync(closedOrReopened, token);
         }
 
         internal async UniTask WaitUntilClosedAsync(CancellationToken token)
@@ -93,7 +96,7 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
             if (State == WindowState.Closed)
                 return;
 
-            await _hidden.FirstAsync(token);
+            await WaitForFirstAsync(_hidden.AsUnitObservable(), token);
         }
 
         internal void HideImmediately(bool isSilent)
@@ -184,11 +187,19 @@ namespace CustomUtils.Runtime.UI.Windows.Windows.Base
 
         public void Dispose()
         {
+            _destroyTokenSource.Cancel();
+            _destroyTokenSource.Dispose();
             _isFocused.Dispose();
             _opening.Dispose();
             _shown.Dispose();
             _hidden.Dispose();
             _hiding.Dispose();
+        }
+
+        private async UniTask WaitForFirstAsync(Observable<Unit> observable, CancellationToken token)
+        {
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(token, _destroyToken);
+            await observable.FirstAsync(linkedTokenSource.Token);
         }
 
         private async UniTask WarmUpAsync(CancellationToken token)
