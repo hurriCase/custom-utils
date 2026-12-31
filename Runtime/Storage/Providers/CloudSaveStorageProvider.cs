@@ -6,7 +6,9 @@ using CustomUtils.Runtime.Serializer;
 using CustomUtils.Runtime.Storage.Base;
 using Cysharp.Threading.Tasks;
 using JetBrains.Annotations;
+using Unity.Services.Authentication;
 using Unity.Services.CloudSave;
+using Unity.Services.Core;
 using UnityEngine.Pool;
 using DeleteAllOptions = Unity.Services.CloudSave.Models.Data.Player.DeleteAllOptions;
 using DeleteOptions = Unity.Services.CloudSave.Models.Data.Player.DeleteOptions;
@@ -22,6 +24,10 @@ namespace CustomUtils.Runtime.Storage.Providers
     [PublicAPI]
     public sealed class CloudSaveStorageProvider : CloudStorageProviderBase<string>
     {
+        protected override bool IsPlayerAvailable =>
+            UnityServices.State == ServicesInitializationState.Initialized
+            && AuthenticationService.Instance.IsSignedIn;
+
         private readonly IStringSerializer _serializer;
 
         public CloudSaveStorageProvider(IStringSerializer serializer, TimeSpan debounceDelay) : base(debounceDelay)

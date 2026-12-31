@@ -8,6 +8,11 @@ namespace CustomUtils.Runtime.Storage.Base
 {
     public abstract class CloudStorageProviderBase<TCached> : StorageProviderBase<TCached>, ICloudStorageProvider
     {
+        /// <summary>
+        /// Whether a player is available to upload to. Uploads are skipped and reported as not saved while false.
+        /// </summary>
+        protected virtual bool IsPlayerAvailable => true;
+
         private readonly Dictionary<string, CancellationTokenSource> _pendingTokens = new();
         private readonly TimeSpan _debounceDelay;
 
@@ -54,6 +59,13 @@ namespace CustomUtils.Runtime.Storage.Base
             {
                 if (_uploadedSequences.GetValueOrDefault(key) > sequence)
                     return false;
+
+                if (!IsPlayerAvailable)
+                {
+                    Logger.LogWarning($"[{GetType().Name}::{nameof(UploadAsync)}] " +
+                                      $"Key '{key}' wasn't uploaded, no player is signed in");
+                    return false;
+                }
 
                 if (!await base.TrySaveAsync(key, data))
                     return false;
